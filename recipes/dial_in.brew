@@ -1,0 +1,30 @@
+# Dial-in assistant — parameterised recipe that reports shot quality and hints.
+#   crema run recipes/dial_in.brew --set step=14
+
+machine LineaMini {
+  boiler: 93C
+  ambient: 21C
+  max_pressure: 12bar
+  grinder: "Niche Zero"
+}
+
+recipe dial(dose_g = 18g, step = 12, ratio = 2.0, window = 40s) {
+  ready within 1C
+  grind dose_g at step
+  tamp 12N
+  preinfuse 3s at 3bar
+  let shot = extract at 9bar
+    to dose_g * ratio
+    timeout window
+  log shot.quality
+  if not shot.ok {
+    log "timed out — the grind is too fine or the dose too high"
+  } else {
+    if shot.quality < 60 {
+      log "below 60 — adjust grind by one step and try again"
+    } else {
+      log "dialled in — keep this setting"
+    }
+  }
+  serve "dial-in"
+}

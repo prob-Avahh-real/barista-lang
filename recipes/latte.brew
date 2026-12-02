@@ -1,0 +1,21 @@
+# Latte — espresso and milk steamed concurrently on a dual-boiler machine.
+
+machine LineaMini {
+  boiler: 93C
+  ambient: 21C
+  max_pressure: 12bar
+  grinder: "Niche Zero"
+}
+
+recipe latte(dose_g = 18g, milk_ml = 150ml, texture = 0.5) {
+  ready within 1C
+  grind dose_g at 12
+  tamp 12N
+  preinfuse 3s at 3bar
+  parallel {
+    extract at 9bar to dose_g * 2 timeout 40s
+    steam milk_ml to 62C froth texture
+  }
+  pour 120ml
+  serve "latte"
+}

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#140e0c" />
+    <meta name="description" content="Crema — 智能咖啡师的编程系统：写配方、静态检查、虚拟机萃取。" />
+    <title>Crema · 智能咖啡师编程系统</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M6 11h17v9a7 7 0 0 1-7 7h-3a7 7 0 0 1-7-7z" fill="none" stroke="currentColor" stroke-width="2" />
+          <path d="M23 13h2.5a4.5 4.5 0 0 1 0 9H23" fill="none" stroke="currentColor" stroke-width="2" />
+          <path d="M9 7c0-1.5 2-1.5 2-3M14 7c0-1.5 2-1.5 2-3M19 7c0-1.5 2-1.5 2-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        </svg>
+        <div class="brand-text">
+          <b>CREMA</b>
+          <span>智能咖啡师编程系统</span>
+        </div>
+      </div>
+      <div class="top-status">
+        <span id="status-pill" class="pill idle">模拟机 · 待机</span>
+        <span id="duration-pill" class="pill ghost">—</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="panel recipes-panel">
+        <div class="panel-head">
+          <h2>配方库</h2>
+          <span id="recipe-count" class="count">—</span>
+        </div>
+        <div id="recipe-list" class="recipe-list" role="list"></div>
+        <div class="machine-card">
+          <div class="machine-title">
+            <span class="led"></span>
+            <span id="machine-name">虚拟机</span>
+          </div>
+          <dl>
+            <div><dt>锅炉目标</dt><dd id="m-boiler">—</dd></div>
+            <div><dt>压力上限</dt><dd id="m-pressure">—</dd></div>
+            <div><dt>磨豆机</dt><dd id="m-grinder">—</dd></div>
+          </dl>
+          <p class="machine-note">本地确定性模拟 · 非真实设备</p>
+        </div>
+      </aside>
+
+      <section class="panel editor-panel">
+        <div class="panel-head">
+          <h2 id="file-name" class="file-name">espresso.brew</h2>
+          <div class="toolbar">
+            <label class="seed-field">seed
+              <input id="seed" type="number" value="7" min="0" max="9999" inputmode="numeric" />
+            </label>
+            <button id="check-btn" class="btn" type="button">检查</button>
+            <button id="run-btn" class="btn primary" type="button">运行 <kbd>⌘↵</kbd></button>
+          </div>
+        </div>
+        <div class="editor-wrap">
+          <div id="gutter" class="gutter" aria-hidden="true"></div>
+          <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="配方源码"></textarea>
+        </div>
+        <div id="diagnostics" class="diagnostics" aria-live="polite"></div>
+      </section>
+
+      <section class="panel output-panel">
+        <div id="banner" class="banner hidden" role="status"></div>
+        <div id="metrics" class="metrics"></div>
+        <div class="charts">
+          <figure class="chart-card">
+            <figcaption><span>萃取曲线</span><em>重量 / 压力</em></figcaption>
+            <svg id="chart-shot" viewBox="0 0 340 150" role="img" aria-label="萃取曲线"></svg>
+          </figure>
+          <figure class="chart-card">
+            <figcaption><span>热系统</span><em>锅炉 / 奶温</em></figcaption>
+            <svg id="chart-temp" viewBox="0 0 340 150" role="img" aria-label="温度曲线"></svg>
+          </figure>
+        </div>
+        <div class="timeline-card">
+          <div class="section-title"><span>时间线</span><span id="timeline-total" class="muted">—</span></div>
+          <div id="timeline" class="timeline"></div>
+        </div>
+        <div class="log-card">
+          <div class="section-title"><span>事件</span><span id="log-count" class="muted">—</span></div>
+          <div id="log" class="log"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">Crema v0.1 · 配方即程序 · 运行在确定性虚拟机上</footer>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "Crema — 智能咖啡师编程系统",
+  "short_name": "Crema",
+  "description": "编写、检查并模拟咖啡配方。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#120c0a",
+  "theme_color": "#140e0c",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

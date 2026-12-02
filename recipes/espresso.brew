@@ -1,0 +1,25 @@
+# Espresso — 18 g in, 36 g out, ~27 s.
+# Preheat, dose, tamp, preinfuse, extract, serve.
+
+machine LineaMini {
+  boiler: 93C
+  ambient: 21C
+  max_pressure: 12bar
+  grinder: "Niche Zero"
+}
+
+let dose = 18g
+let ratio = 2.0
+
+recipe espresso(dose_g = dose) {
+  ready within 1C
+  grind dose_g at 12
+  tamp 12N
+  preinfuse 3s at 3bar
+  let shot = extract at 9bar
+    to dose_g * ratio
+    timeout 40s
+  assert shot.ok, "shot timed out — grind coarser"
+  log shot.quality
+  serve "espresso"
+}

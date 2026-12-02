@@ -1,0 +1,21 @@
+# Americano — a shot lengthened with hot water.
+
+machine LineaMini {
+  boiler: 93C
+  ambient: 21C
+  max_pressure: 12bar
+  grinder: "Niche Zero"
+}
+
+recipe americano(dose_g = 18g, water_ml = 120ml) {
+  ready within 1C
+  grind dose_g at 13
+  tamp 12N
+  preinfuse 2s at 3bar
+  let shot = extract at 9bar
+    to dose_g * 2
+    timeout 35s
+  assert shot.ok, "shot timed out"
+  pour water_ml of water
+  serve "americano"
+}
