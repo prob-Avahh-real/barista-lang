@@ -9,3 +9,4 @@ node_modules/
 .DS_Store
 .crema/
 *.trace.json
+docs/.delivery-render.html

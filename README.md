@@ -69,7 +69,7 @@ npm test                              # 前端纯逻辑（node --test）
 | 虚拟机 | `src/crema/machine.py` | 锅炉热模型、粉饼阻力、流量/重量、奶温、安全跳闸 |
 | 运行时 | `src/crema/runtime.py` | 虚拟时钟协作调度、`parallel`、预算、确定性轨迹 |
 | 接口 | `src/crema/cli.py`、`server.py` | `check` / `run` / `serve`，HTTP API 与静态 IDE |
-| 前端 | `web/` | 桌面 + 手机 + 手表窄屏的编辑器、曲线、时间线、诊断 |
+| 前端 | `src/crema/web/` | 桌面 + 手机 + 手表窄屏的编辑器、曲线、时间线、诊断 |
 
 ```
 .brew ──lex/parse──► AST ──check──► diagnostics
@@ -91,6 +91,8 @@ npm test                              # 前端纯逻辑（node --test）
 - **一套语言，三种界面**：CLI 给工程师，HTTP API 给上层 App，PWA 给手机/手表。
 
 ## 配方库
+
+配方源文件位于 `src/crema/recipes/`（随安装包分发）；仓库根目录的 `recipes` 是指向它的符号链接，所以下面的命令可以直接使用 `recipes/…`。
 
 | 文件 | 内容 | 展示点 |
 |------|------|--------|
@@ -137,3 +139,10 @@ crema run recipes/dial_in.brew --set step=20
 - 语言刻意保持小而可检查：无用户函数库、无浮点格式化输出、无网络/文件 IO。
 
 验收记录见 [docs/DELIVERY.md](docs/DELIVERY.md)，里程碑见 [MILESTONES.md](MILESTONES.md)。
+
+可打印交付说明：[PDF](docs/Crema-交付说明.pdf) · [DOCX](docs/Crema-交付说明.docx)（由 `docs/DELIVERY.md` 生成）：
+
+```bash
+.venv/bin/python -m pip install -e ".[docs]"
+.venv/bin/python tools/build_delivery_docs.py
+```

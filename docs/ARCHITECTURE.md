@@ -30,10 +30,10 @@ Crema 是一个**面向咖啡机流程的编程系统**，不是单一页面 Dem
               │ machine.py HAL │  │ trace(JSON) │
               └────────────────┘  └──────┬──────┘
                                          ▼
-                       cli.py / server.py / web/*
+                       cli.py / server.py / src/crema/web/*
 ```
 
-依赖只能向下：`runtime → machine`、`sema → syntax/values`、`server → runtime`。`web/` 不 import Python，只通过 HTTP 契约交互。`machine.py` 不依赖语言对象，只接收标量参数、返回 dataclass/字典。
+依赖只能向下：`runtime → machine`、`sema → syntax/values`、`server → runtime`。`src/crema/web/` 不 import Python，只通过 HTTP 契约交互。`machine.py` 不依赖语言对象，只接收标量参数、返回 dataclass/字典。
 
 ## 3. 模块职责
 
@@ -47,8 +47,8 @@ Crema 是一个**面向咖啡机流程的编程系统**，不是单一页面 Dem
 | `runtime.py` | ~750 | 环境、表达式求值、设备操作生成器、调度、轨迹 | HTTP/UI |
 | `cli.py` | ~210 | `check` / `run` / `serve` 与人类可读输出 | 业务规则 |
 | `server.py` | ~250 | 静态文件 + `/api/*`，限额与路径保护 | 语言逻辑 |
-| `web/core.js` | ~150 | 纯函数：格式化、path、分组、摘要 | DOM |
-| `web/app.js` | ~450 | DOM 渲染、API 调用、交互 | 语言逻辑 |
+| `src/crema/web/core.js` | ~150 | 纯函数：格式化、path、分组、摘要 | DOM |
+| `src/crema/web/app.js` | ~450 | DOM 渲染、API 调用、交互 | 语言逻辑 |
 
 信息隐蔽：
 
@@ -184,7 +184,7 @@ while ...:
 | 运行时 | `test_runtime.py` | 成功萃取、确定性、断言、故障、并行、循环、预算、调用 |
 | 配方回归 | `test_recipes.py` | 5 个配方全部编译零告警并成功运行 |
 | HTTP | `test_server.py` | 静态资源、路径穿越、check/run、参数、坏 JSON |
-| 前端纯逻辑 | `web/core.test.mjs` | 格式化、path、分组、窗口、摘要 |
+| 前端纯逻辑 | `src/crema/web/core.test.mjs` | 格式化、path、分组、窗口、摘要 |
 
 CI：`.github/workflows/ci.yml` 安装包 → `pytest` → `node --test`。
 

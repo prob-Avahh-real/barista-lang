@@ -27,10 +27,10 @@ jobs:
           node-version: "22"
 
       - name: Frontend view-model tests
-        run: node --test web/core.test.mjs
+        run: node --test src/crema/web/core.test.mjs
 
       - name: Syntax checks
         run: |
           python -m py_compile src/crema/*.py
-          node --check web/app.js
-          node --check web/core.js
+          node --check src/crema/web/app.js
+          node --check src/crema/web/core.js

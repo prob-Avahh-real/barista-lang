@@ -4,6 +4,7 @@
 - **日期**：2026-12-02
 - **工程**：`~/Projects/active/living/barista-lang`
 - **环境**：macOS 27.2.1（Apple Silicon）· Python 3.13.5 · Node v22.22.3 · Chrome 158
+- **可打印版**：[PDF](Crema-交付说明.pdf) · [DOCX](Crema-交付说明.docx)
 
 ## 1. 自动化验收
 
@@ -12,7 +13,8 @@
 | Python 测试 | `.venv/bin/python -m pytest` | **93 passed** |
 | 前端纯逻辑 | `npm test`（`node --test`） | **10 passed** |
 | 语法编译 | `.venv/bin/python -m py_compile src/crema/*.py` | 通过 |
-| 前端语法 | `node --check web/app.js && node --check web/core.js` | 通过 |
+| 前端语法 | `node --check src/crema/web/app.js && node --check src/crema/web/core.js` | 通过 |
+| 打包验证 | `pip wheel .` + 独立 venv 安装 | wheel 54 KB；`crema serve` 首页/静态资源 200，配方随包分发 |
 
 测试覆盖语言前端、检查器、运行时、机器模型、5 个配方回归、HTTP API、前端视图模型。CI 配置：`.github/workflows/ci.yml`。
 
@@ -47,6 +49,9 @@
 - 恢复 `espresso` → 重新运行成功。
 
 截图：[桌面](screenshot-desktop.png) · [手机](screenshot-mobile.png)。
+
+<p><img src="screenshot-desktop.png" alt="Crema 桌面 IDE" width="640"></p>
+<p><img src="screenshot-mobile.png" alt="Crema 手机布局" width="230"></p>
 
 ## 4. HTTP 接口实测
 
