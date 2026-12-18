@@ -38,12 +38,6 @@ def test_public_engine_matches_the_python_package():
         assert published.read_bytes() == (src / name).read_bytes(), name
 
 
-def test_static_health_probe_does_not_pretend_to_be_the_server():
-    payload = json.loads((PUBLIC / "api" / "health").read_text(encoding="utf-8"))
-    assert payload["ok"] is False
-    assert "version" not in payload
-
-
 def test_library_json_matches_shipped_recipes():
     payload = json.loads((PUBLIC / "library.json").read_text(encoding="utf-8"))
     files = sorted(recipes_dir().glob("*.brew"))

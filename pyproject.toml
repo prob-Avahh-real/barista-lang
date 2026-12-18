@@ -28,3 +28,6 @@ crema = ["web/*", "web/showcases/*", "web/showcases/results/*", "recipes/*.brew"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.vercel]
+entrypoint = "app:app"

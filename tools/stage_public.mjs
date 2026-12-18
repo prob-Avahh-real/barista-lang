@@ -48,12 +48,6 @@ async function stage(dest) {
     manifest.push(`crema/${name}`);
   }
   await writeFile(path.join(dest, "engine-manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-
-  // Static hosts have no Python API. A 200 here keeps the IDE on the in-browser
-  // runtime without a console 404 from the health probe.
-  const apiDir = path.join(dest, "api");
-  await mkdir(apiDir, { recursive: true });
-  await writeFile(path.join(apiDir, "health"), `${JSON.stringify({ ok: false, mode: "browser" })}\n`);
 }
 
 const check = process.argv.includes("--check");
