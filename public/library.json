@@ -1,0 +1,30 @@
+{
+  "ok": true,
+  "recipes": [
+    {
+      "name": "americano.brew",
+      "title": "americano",
+      "code": "# Americano — a shot lengthened with hot water.\n\nmachine LineaMini {\n  boiler: 93C\n  ambient: 21C\n  max_pressure: 12bar\n  grinder: \"Niche Zero\"\n}\n\nrecipe americano(dose_g = 18g, water_ml = 120ml) {\n  ready within 1C\n  grind dose_g at 13\n  tamp 12N\n  preinfuse 2s at 3bar\n  let shot = extract at 9bar\n    to dose_g * 2\n    timeout 35s\n  assert shot.ok, \"shot timed out\"\n  pour water_ml of water\n  serve \"americano\"\n}\n"
+    },
+    {
+      "name": "dial_in.brew",
+      "title": "dial in",
+      "code": "# Dial-in assistant — parameterised recipe that reports shot quality and hints.\n#   crema run recipes/dial_in.brew --set step=14\n\nmachine LineaMini {\n  boiler: 93C\n  ambient: 21C\n  max_pressure: 12bar\n  grinder: \"Niche Zero\"\n}\n\nrecipe dial(dose_g = 18g, step = 12, ratio = 2.0, window = 40s) {\n  ready within 1C\n  grind dose_g at step\n  tamp 12N\n  preinfuse 3s at 3bar\n  let shot = extract at 9bar\n    to dose_g * ratio\n    timeout window\n  log shot.quality\n  if not shot.ok {\n    log \"timed out — the grind is too fine or the dose too high\"\n  } else {\n    if shot.quality < 60 {\n      log \"below 60 — adjust grind by one step and try again\"\n    } else {\n      log \"dialled in — keep this setting\"\n    }\n  }\n  serve \"dial-in\"\n}\n"
+    },
+    {
+      "name": "double.brew",
+      "title": "double",
+      "code": "# Double — control flow demo: two shots, one cup.\n\nmachine LineaMini {\n  boiler: 93C\n  ambient: 21C\n  max_pressure: 12bar\n  grinder: \"Niche Zero\"\n}\n\nrecipe double(dose_g = 18g) {\n  ready within 1C\n  repeat 2 {\n    grind dose_g at 12\n    tamp 12N\n    preinfuse 2s at 3bar\n    extract at 9bar to dose_g * 2 timeout 40s\n  }\n  serve \"double\"\n}\n"
+    },
+    {
+      "name": "espresso.brew",
+      "title": "espresso",
+      "code": "# Espresso — 18 g in, 36 g out, ~27 s.\n# Preheat, dose, tamp, preinfuse, extract, serve.\n\nmachine LineaMini {\n  boiler: 93C\n  ambient: 21C\n  max_pressure: 12bar\n  grinder: \"Niche Zero\"\n}\n\nlet dose = 18g\nlet ratio = 2.0\n\nrecipe espresso(dose_g = dose) {\n  ready within 1C\n  grind dose_g at 12\n  tamp 12N\n  preinfuse 3s at 3bar\n  let shot = extract at 9bar\n    to dose_g * ratio\n    timeout 40s\n  assert shot.ok, \"shot timed out — grind coarser\"\n  log shot.quality\n  serve \"espresso\"\n}\n"
+    },
+    {
+      "name": "latte.brew",
+      "title": "latte",
+      "code": "# Latte — espresso and milk steamed concurrently on a dual-boiler machine.\n\nmachine LineaMini {\n  boiler: 93C\n  ambient: 21C\n  max_pressure: 12bar\n  grinder: \"Niche Zero\"\n}\n\nrecipe latte(dose_g = 18g, milk_ml = 150ml, texture = 0.5) {\n  ready within 1C\n  grind dose_g at 12\n  tamp 12N\n  preinfuse 3s at 3bar\n  parallel {\n    extract at 9bar to dose_g * 2 timeout 40s\n    steam milk_ml to 62C froth texture\n  }\n  pour 120ml\n  serve \"latte\"\n}\n"
+    }
+  ]
+}

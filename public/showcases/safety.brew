@@ -1,0 +1,21 @@
+# Safety cutoff. This program compiles.
+# The pump is then commanded to 14 bar on a machine whose limit is 12 bar.
+# The simulator has to trip and halt before the cup is served.
+
+machine LineaMini {
+  boiler: 93C
+  ambient: 21C
+  max_pressure: 12bar
+  grinder: "Niche Zero"
+}
+
+recipe overpressure() {
+  ready within 1C
+  grind 18g at 12
+  tamp 15N
+  preinfuse 2s at 3bar
+  extract at 14bar
+    to 36g
+    timeout 20s
+  serve "should not be reached"
+}

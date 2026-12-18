@@ -1,0 +1,15 @@
+# Units are types.
+# 18g + 93C mixes mass with temperature. The compiler rejects it
+# before the machine starts.
+
+machine LineaMini {
+  boiler: 93C
+  max_pressure: 12bar
+  grinder: "Niche Zero"
+}
+
+let bad = 18g + 93C
+
+recipe never() {
+  serve "unreachable"
+}

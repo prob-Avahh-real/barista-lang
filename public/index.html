@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#140e0c" />
+    <meta
+      name="description"
+      content="Crema is a recipe language for espresso machines: units are types, unsafe recipes halt, and every run is a replayable trace."
+    />
+    <title>Crema · espresso recipe IDE</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M6 11h17v9a7 7 0 0 1-7 7h-3a7 7 0 0 1-7-7z" fill="none" stroke="currentColor" stroke-width="2" />
+          <path d="M23 13h2.5a4.5 4.5 0 0 1 0 9H23" fill="none" stroke="currentColor" stroke-width="2" />
+          <path d="M9 7c0-1.5 2-1.5 2-3M14 7c0-1.5 2-1.5 2-3M19 7c0-1.5 2-1.5 2-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        </svg>
+        <div class="brand-text">
+          <b>CREMA</b>
+          <span>Programming system for espresso machines</span>
+        </div>
+      </div>
+      <div class="top-status">
+        <span id="status-pill" class="pill idle">Simulator · idle</span>
+        <span id="duration-pill" class="pill ghost">—</span>
+      </div>
+    </header>
+
+    <section class="showcase" aria-label="Guided demos">
+      <div class="showcase-intro">
+        <b>Try Crema</b>
+        <span>A recipe language for espresso machines. Run a demo, or edit any recipe and press Run.</span>
+      </div>
+      <div class="showcase-grid" id="showcase-row">
+        <button class="showcase-btn" type="button" data-showcase="espresso" aria-pressed="false">
+          <span class="kicker kicker-run">Run</span>
+          <strong>Espresso extraction</strong>
+          <p>Full shot on the simulator. The curve, temperatures, and timeline are one virtual-clock replay.</p>
+        </button>
+        <button class="showcase-btn" type="button" data-showcase="units" aria-pressed="false">
+          <span class="kicker kicker-check">Compile</span>
+          <strong>Units as types</strong>
+          <p>Loads <code>18g + 93C</code> and highlights the compile error. Grams and degrees stay out of the machine.</p>
+        </button>
+        <button class="showcase-btn" type="button" data-showcase="safety" aria-pressed="false">
+          <span class="kicker kicker-stop">Halt</span>
+          <strong>Safety cutoff</strong>
+          <p>A 14 bar extraction on a 12 bar machine. It compiles, then the simulator trips and keeps the trace.</p>
+        </button>
+      </div>
+    </section>
+
+    <main class="layout">
+      <aside class="panel recipes-panel">
+        <div class="panel-head">
+          <h2>Library</h2>
+          <span id="recipe-count" class="count">—</span>
+        </div>
+        <div id="recipe-list" class="recipe-list" role="list"></div>
+        <div class="machine-card">
+          <div class="machine-title">
+            <span class="led"></span>
+            <span id="machine-name">Simulator</span>
+          </div>
+          <dl>
+            <div><dt>Boiler target</dt><dd id="m-boiler">—</dd></div>
+            <div><dt>Pressure limit</dt><dd id="m-pressure">—</dd></div>
+            <div><dt>Grinder</dt><dd id="m-grinder">—</dd></div>
+          </dl>
+          <p class="machine-note">Deterministic model. This is not a real machine.</p>
+        </div>
+      </aside>
+
+      <section class="panel editor-panel" id="editor-panel">
+        <div class="panel-head">
+          <h2 id="file-name" class="file-name">espresso.brew</h2>
+          <div class="toolbar">
+            <label class="seed-field">seed
+              <input id="seed" type="number" value="7" min="0" max="9999" inputmode="numeric" />
+            </label>
+            <button id="check-btn" class="btn" type="button">Check</button>
+            <button id="run-btn" class="btn primary" type="button">Run <kbd>⌘↵</kbd></button>
+          </div>
+        </div>
+        <div class="editor-wrap">
+          <div id="gutter" class="gutter" aria-hidden="true"></div>
+          <div class="code-stack">
+            <pre id="highlights" class="code-face" aria-hidden="true"></pre>
+            <textarea id="code" class="code-face" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Recipe source" placeholder="Loading the espresso recipe…"></textarea>
+          </div>
+        </div>
+        <div id="diagnostics" class="diagnostics" aria-live="polite"></div>
+      </section>
+
+      <section class="panel output-panel">
+        <div id="banner" class="banner hidden" role="status"></div>
+        <div id="metrics" class="metrics"></div>
+        <p id="chart-note" class="chart-note">Run a demo to draw the extraction curve.</p>
+        <div class="charts">
+          <figure class="chart-card">
+            <figcaption><span>Extraction</span><em>yield / pressure</em></figcaption>
+            <svg id="chart-shot" viewBox="0 0 340 150" role="img" aria-label="Extraction curve"></svg>
+          </figure>
+          <figure class="chart-card">
+            <figcaption><span>Heat</span><em>boiler / milk</em></figcaption>
+            <svg id="chart-temp" viewBox="0 0 340 150" role="img" aria-label="Temperature curves"></svg>
+          </figure>
+        </div>
+        <div class="timeline-card">
+          <div class="section-title"><span>Timeline</span><span id="timeline-total" class="muted">—</span></div>
+          <div id="timeline" class="timeline"></div>
+        </div>
+        <div class="log-card">
+          <div class="section-title"><span>Events</span><span id="log-count" class="muted">—</span></div>
+          <div id="log" class="log"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">Crema v0.1 · deterministic espresso simulator · no API key</footer>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

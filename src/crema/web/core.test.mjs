@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 
 import {
   axisTicks,
+  chartNote,
+  errorLines,
   fmtClock,
   fmtNum,
   linePath,
   niceMax,
+  outcomeCopy,
   pct,
   qualityBand,
   shotWindow,
@@ -83,8 +86,8 @@ test("stepRows groups by task and drops the parallel container", () => {
   ];
   const rows = stepRows(steps, 70);
   assert.equal(rows.length, 3);
-  assert.equal(rows[0].label, "主流程");
-  assert.equal(rows[1].label, "并行 1");
+  assert.equal(rows[0].label, "Main");
+  assert.equal(rows[1].label, "Parallel 1");
   const extract = rows[1].items[0];
   assert.equal(extract.leftPct.toFixed(1), "57.1");
   assert.ok(extract.widthPct > 39 && extract.widthPct < 41);
@@ -108,6 +111,82 @@ test("shotWindow focuses on the extraction", () => {
   assert.equal(window.t1, 72);
   assert.equal(window.points[0].t, 38);
   assert.equal(window.points.at(-1).t, 72);
+});
+
+test("shotWindow keeps a cutoff sample that rounds past the run duration", () => {
+  const window = shotWindow(
+    [{ op: "extract", start: 49, end: 50.49 }],
+    [{ t: 49.5, pressure: 9 }, { t: 50.51, pressure: 12.28 }],
+    50.49,
+    1.5
+  );
+  assert.equal(window.points.at(-1).pressure, 12.28);
+});
+
+test("summary shows the pressure that tripped a cutoff", () => {
+  const rows = summary({
+    duration_s: 50,
+    metrics: { cup_ml: 1.5 },
+    samples: [
+      { pressure: 3, boiler: 90 },
+      { pressure: 12.3, boiler: 93.4 },
+    ],
+  });
+  const peak = rows.find((row) => row.key === "peak");
+  assert.equal(peak.value, "12.3");
+  assert.equal(peak.tone, "bad");
+  assert.equal(rows.find((row) => row.key === "boiler").value, "93.4");
+});
+
+test("outcome copy for the three guided demos", () => {
+  const units = outcomeCopy("units", {
+    ok: false,
+    diagnostics: [{ severity: "error", code: "E102", message: "cannot add g and °C", line: 11 }],
+    trace: null,
+  });
+  assert.equal(units.title, "Units are types");
+  assert.match(units.detail, /Line 11: cannot add g and °C/);
+
+  const safety = outcomeCopy("safety", {
+    ok: false,
+    diagnostics: [],
+    trace: {
+      status: "fault",
+      duration_s: 50.5,
+      failure: { message: "group overpressure: 12.3 bar (limit 12.0 bar)", line: 17 },
+      metrics: {},
+    },
+  });
+  assert.equal(safety.title, "Safety cutoff");
+  assert.match(safety.detail, /12\.3 bar/);
+
+  const shot = outcomeCopy("espresso", {
+    ok: true,
+    diagnostics: [],
+    trace: {
+      status: "ok",
+      duration_s: 70.2,
+      metrics: { shot: { yield_g: 36, time_s: 27.1, ratio: 2, quality: 97.4 } },
+    },
+  });
+  assert.equal(shot.tone, "ok");
+  assert.match(shot.detail, /36 g in 27.1 s/);
+  assert.match(chartNote("espresso", shot && { status: "ok", metrics: { shot: {} } }), /Gold is yield/);
+  assert.match(chartNote("units", null), /extraction curve/);
+});
+
+test("errorLines keeps compile and fault lines distinct", () => {
+  assert.deepEqual(
+    errorLines(
+      [
+        { severity: "error", line: 11 },
+        { severity: "warning", line: 3 },
+      ],
+      { failure: { line: 17 } }
+    ),
+    [11, 17]
+  );
+  assert.deepEqual(errorLines([{ severity: "error", line: 4 }], { failure: { line: 4 } }), [4]);
 });
 
 test("pct clamps", () => {

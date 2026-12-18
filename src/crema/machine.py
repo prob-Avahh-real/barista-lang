@@ -188,6 +188,7 @@ class SimMachine:
         self.boiler += (heater - load - loss) * h
         self.boiler = max(self.ambient, self.boiler)
         if self.boiler > SAFE_BOILER_MAX_C:
+            self._record_sample()
             raise MachineFault(
                 f"boiler overheat: {self.boiler:.1f} °C "
                 f"(limit {SAFE_BOILER_MAX_C:.0f} °C)"
@@ -200,6 +201,7 @@ class SimMachine:
             self.pressure += (0.0 - self.pressure) * (h / 0.9)
         self.pressure = max(0.0, self.pressure)
         if self.pressure > self.cfg.max_pressure + 0.25:
+            self._record_sample()
             raise MachineFault(
                 f"group overpressure: {self.pressure:.1f} bar "
                 f"(limit {self.cfg.max_pressure:.1f} bar)"
@@ -221,23 +223,28 @@ class SimMachine:
         if self.steam_active:
             self.milk_c += 2.4 * h
             if self.milk_c > SAFE_MILK_MAX_C:
+                self._record_sample()
                 raise MachineFault(
                     f"milk scald: {self.milk_c:.1f} °C "
                     f"(limit {SAFE_MILK_MAX_C:.0f} °C)"
                 )
 
         if self.t - self._last_sample >= SAMPLE_DT - 1e-9:
-            self.samples.append(
-                {
-                    "t": round(self.t, 2),
-                    "boiler": round(self.boiler, 2),
-                    "pressure": round(self.pressure, 2),
-                    "weight": round(self.cup_g, 2),
-                    "milk": round(self.milk_c, 2),
-                    "flow": round(self.flow_gps, 2),
-                }
-            )
-            self._last_sample = self.t
+            self._record_sample()
+
+    def _record_sample(self) -> None:
+        """Append one telemetry point. Faults record the tripping instant."""
+        self.samples.append(
+            {
+                "t": round(self.t, 2),
+                "boiler": round(self.boiler, 2),
+                "pressure": round(self.pressure, 2),
+                "weight": round(self.cup_g, 2),
+                "milk": round(self.milk_c, 2),
+                "flow": round(self.flow_gps, 2),
+            }
+        )
+        self._last_sample = self.t
 
     # -- group head ------------------------------------------------------
     def load_basket(self, dose_g: float, step: float) -> dict[str, Any]:

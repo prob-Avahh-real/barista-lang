@@ -54,6 +54,26 @@ def test_index_page(server):
     text = body.decode()
     assert "Crema" in text
     assert "app.js" in text
+    assert 'data-showcase="espresso"' in text
+    assert 'data-showcase="units"' in text
+    assert 'data-showcase="safety"' in text
+    assert "Espresso extraction" in text
+    assert "Units as types" in text
+    assert "Safety cutoff" in text
+
+
+def test_showcase_sources_are_served(server):
+    _, port = server
+    status, body = get(port, "/showcases/manifest.json")
+    assert status == 200
+    payload = json.loads(body)
+    assert [item["id"] for item in payload["showcases"]] == ["espresso", "units", "safety"]
+    status, body = get(port, "/showcases/units.brew")
+    assert status == 200
+    assert b"18g + 93C" in body
+    status, body = get(port, "/showcases/safety.brew")
+    assert status == 200
+    assert b"14bar" in body
 
 
 def test_unknown_static_file(server):

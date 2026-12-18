@@ -1,0 +1,25 @@
+{
+  "showcases": [
+    {
+      "id": "espresso",
+      "title": "Espresso extraction",
+      "file": "espresso.brew",
+      "recipe": "espresso.brew",
+      "intent": "espresso"
+    },
+    {
+      "id": "units",
+      "title": "Units as types",
+      "file": "units.brew",
+      "href": "/showcases/units.brew",
+      "intent": "units"
+    },
+    {
+      "id": "safety",
+      "title": "Safety cutoff",
+      "file": "safety.brew",
+      "href": "/showcases/safety.brew",
+      "intent": "safety"
+    }
+  ]
+}
