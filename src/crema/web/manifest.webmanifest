@@ -1,7 +1,7 @@
 {
-  "name": "Crema — 智能咖啡师编程系统",
+  "name": "Crema — espresso recipe IDE",
   "short_name": "Crema",
-  "description": "编写、检查并模拟咖啡配方。",
+  "description": "Write, check, and simulate espresso recipes.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#120c0a",

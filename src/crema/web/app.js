@@ -1,24 +1,38 @@
 import {
+  applyRecipeParameter,
+  assertProgramSource,
+  formatParameter,
+  parseRecipeView,
+  chartNote,
+  errorLines,
   fmtClock,
   fmtNum,
   linePath,
   niceMax,
-  qualityBand,
+  outcomeCopy,
   shotWindow,
   stepRows,
   summary,
 } from "./core.js";
 
 const $ = (id) => document.getElementById(id);
-const state = { recipes: [], active: null, running: false };
-
-const STATUS_LABEL = {
-  ok: "完成",
-  fault: "机器保护",
-  assert_failed: "断言失败",
-  budget_exceeded: "超出预算",
-  error: "运行错误",
+const state = {
+  recipes: [],
+  showcases: [],
+  active: null,
+  pressed: null,
+  intent: "espresso",
+  loadedCode: null,
+  running: false,
+  backend: "server",
+  token: 0,
+  errorLines: [],
+  view: "visual",
+  lastDiagnostics: [],
+  lastTrace: null,
 };
+
+let enginePromise = null;
 
 const escapeHtml = (value) =>
   String(value).replace(/[&<>"']/g, (ch) => ({
@@ -29,14 +43,42 @@ const escapeHtml = (value) =>
     "'": "&#39;",
   })[ch]);
 
+function shortError(error) {
+  return String(error && error.message ? error.message : error).split("\n")[0].slice(0, 240);
+}
+
+function currentSeed() {
+  const seed = Number.parseInt($("seed").value, 10);
+  return Number.isInteger(seed) ? seed : 0;
+}
+
 // ------------------------------------------------------------------ api
-async function api(path, body) {
+async function detectBackend() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1200);
+  try {
+    const response = await fetch("/api/health", {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    });
+    const type = response.headers.get("content-type") || "";
+    if (!response.ok || !type.includes("json")) return "browser";
+    const data = await response.json();
+    return data && data.ok && data.version ? "server" : "browser";
+  } catch {
+    return "browser";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function serverApi(path, body) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 45000);
   try {
     const response = await fetch(path, {
       method: body ? "POST" : "GET",
-      headers: body ? { "Content-Type": "application/json" } : undefined,
+      headers: body ? { "Content-Type": "application/json" } : { Accept: "application/json" },
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
@@ -45,6 +87,85 @@ async function api(path, body) {
     return data;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+function startEngine() {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker("/engine-worker.js");
+    const pending = new Map();
+    let nextId = 1;
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      enginePromise = null;
+      reject(error);
+    };
+    worker.onmessage = (event) => {
+      const data = event.data || {};
+      if (data.type === "status") {
+        setStatus("live", data.message);
+        return;
+      }
+      if (data.type === "ready") {
+        settled = true;
+        resolve({
+          request(op, body) {
+            const id = nextId++;
+            return new Promise((res, rej) => {
+              pending.set(id, { res, rej });
+              worker.postMessage({ id, op, code: body.code, seed: body.seed });
+            });
+          },
+        });
+        return;
+      }
+      if (data.type === "error") {
+        fail(new Error(data.error || "simulator failed to start"));
+        return;
+      }
+      const slot = pending.get(data.id);
+      if (!slot) return;
+      pending.delete(data.id);
+      if (data.ok) slot.res(data.payload);
+      else slot.rej(new Error(data.error || "simulator error"));
+    };
+    worker.onerror = () => fail(new Error("The in-browser simulator failed to start. Reload the page and try again."));
+  });
+}
+
+function ensureEngine() {
+  if (!enginePromise) {
+    enginePromise = startEngine().catch((error) => {
+      enginePromise = null;
+      throw error;
+    });
+  }
+  return enginePromise;
+}
+
+async function api(path, body) {
+  if (state.backend === "server") return serverApi(path, body);
+  if (path === "/api/recipes") {
+    const response = await fetch("/library.json");
+    const text = await response.text();
+    if (!response.ok) throw new Error("recipe library missing");
+    return JSON.parse(assertProgramSource(text, response.headers.get("content-type") || ""));
+  }
+  const engine = await ensureEngine();
+  const op = path === "/api/check" ? "check" : "run";
+  return engine.request(op, body || {});
+}
+
+async function cachedShowcase(id, seed) {
+  if (state.backend !== "browser" || seed !== 7) return null;
+  try {
+    const response = await fetch(`/showcases/results/${id}.json`);
+    if (!response.ok) return null;
+    return response.json();
+  } catch {
+    return null;
   }
 }
 
@@ -65,18 +186,31 @@ function hideBanner() {
   $("banner").className = "banner hidden";
 }
 
+function setChartNote(text) {
+  $("chart-note").textContent = text;
+}
+
 function setBusy(busy) {
   state.running = busy;
   $("run-btn").disabled = busy;
   $("check-btn").disabled = busy;
-  $("run-btn").innerHTML = busy ? "运行中…" : "运行 <kbd>⌘↵</kbd>";
+  $("run-btn").innerHTML = busy ? "Running…" : "Run <kbd>⌘↵</kbd>";
+}
+
+function setShowcasePressed(id) {
+  state.pressed = id;
+  for (const button of document.querySelectorAll("[data-showcase]")) {
+    const on = button.dataset.showcase === id;
+    button.classList.toggle("active", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
 }
 
 // ----------------------------------------------------------------- recipes
 function renderRecipes() {
   const list = $("recipe-list");
   const count = $("recipe-count");
-  count.textContent = state.recipes.length ? `${state.recipes.length} 个` : "—";
+  count.textContent = state.recipes.length ? String(state.recipes.length) : "—";
   list.innerHTML = state.recipes
     .map(
       (recipe) => `
@@ -93,32 +227,95 @@ function renderRecipes() {
   }
 }
 
-function selectRecipe(name, { autorun = false } = {}) {
+function selectRecipe(name) {
   const recipe = state.recipes.find((item) => item.name === name);
-  if (!recipe) return;
+  if (!recipe || state.running) return;
   state.active = name;
+  state.intent = "library";
+  state.loadedCode = recipe.code;
+  state.errorLines = [];
+  $("editor-panel").classList.remove("has-error");
   $("code").value = recipe.code;
   $("file-name").textContent = recipe.name;
+  setShowcasePressed(null);
   syncGutter();
   clearOutput();
+  state.lastDiagnostics = [];
+  state.lastTrace = null;
   previewMachine(recipe.code);
   renderRecipes();
   renderDiagnostics([]);
-  if (autorun) {
-    run();
-  } else {
-    setStatus("idle", "模拟机 · 待机");
-    $("duration-pill").textContent = "—";
+  renderVisual();
+  setStatus("idle", "Simulator · idle");
+  $("duration-pill").textContent = "—";
+  hideBanner();
+}
+
+async function loadShowcases() {
+  const response = await fetch("/showcases.json");
+  const text = await response.text();
+  if (!response.ok) throw new Error("showcase list missing");
+  const manifest = JSON.parse(assertProgramSource(text, response.headers.get("content-type") || ""));
+  const items = [];
+  for (const spec of manifest.showcases || []) {
+    if (typeof spec.code !== "string" || !spec.code.trim()) {
+      throw new Error(`missing source for ${spec.id || "showcase"}`);
+    }
+    assertProgramSource(spec.code, "");
+    items.push(spec);
   }
+  return items;
+}
+
+async function activateShowcase(id) {
+  const spec = state.showcases.find((item) => item.id === id);
+  if (!spec || state.running) return;
+  state.intent = spec.intent;
+  state.active = spec.recipe || null;
+  state.loadedCode = spec.code;
+  state.errorLines = [];
+  $("editor-panel").classList.remove("has-error");
+  $("code").value = spec.code;
+  $("file-name").textContent = spec.file;
+  setShowcasePressed(id);
+  renderRecipes();
+  syncGutter();
+  previewMachine(spec.code);
+  renderDiagnostics([]);
+  state.lastDiagnostics = [];
+  state.lastTrace = null;
+  clearOutput();
+  renderVisual();
+  await run();
 }
 
 // ----------------------------------------------------------------- editor
+function renderHighlights() {
+  const lines = new Set(state.errorLines);
+  const html = $("code").value
+    .split("\n")
+    .map((line, index) => {
+      const body = escapeHtml(line) || " ";
+      return lines.has(index + 1) ? `<mark>${body}</mark>` : body;
+    })
+    .join("\n");
+  $("highlights").innerHTML = html;
+}
+
 function syncGutter() {
-  const lines = $("code").value.split("\n").length;
+  const count = $("code").value.split("\n").length;
+  const bad = new Set(state.errorLines);
   const gutter = $("gutter");
-  if (gutter.childElementCount !== lines) {
-    gutter.innerHTML = Array.from({ length: lines }, (_, i) => `<div>${i + 1}</div>`).join("");
+  const mark = [...bad].join(",");
+  if (gutter.childElementCount !== count || gutter.dataset.mark !== mark) {
+    gutter.innerHTML = Array.from({ length: count }, (_, index) => {
+      const line = index + 1;
+      const cls = bad.has(line) ? ' class="bad"' : "";
+      return `<div${cls}>${line}</div>`;
+    }).join("");
+    gutter.dataset.mark = mark;
   }
+  renderHighlights();
 }
 
 function jumpToLine(line) {
@@ -134,13 +331,20 @@ function jumpToLine(line) {
 }
 
 function syncGutterScroll() {
-  $("gutter").scrollTop = $("code").scrollTop;
+  const code = $("code");
+  $("gutter").scrollTop = code.scrollTop;
+  const highlights = $("highlights");
+  highlights.scrollTop = code.scrollTop;
+  highlights.scrollLeft = code.scrollLeft;
 }
 
 function previewMachine(source) {
   const match = /machine\s+([A-Za-z_]\w*)\s*\{([\s\S]*?)\}/.exec(source);
   if (!match) {
-    $("machine-name").textContent = "虚拟机";
+    $("machine-name").textContent = "Simulator";
+    $("m-boiler").textContent = "—";
+    $("m-pressure").textContent = "—";
+    $("m-grinder").textContent = "—";
     return;
   }
   $("machine-name").textContent = match[1];
@@ -148,54 +352,101 @@ function previewMachine(source) {
     const found = new RegExp(`${key}\\s*:\\s*([^,\\n}]+)`).exec(match[2]);
     return found ? found[1].trim() : null;
   };
-  $("m-boiler").textContent = grab("boiler") || "93 C";
-  $("m-pressure").textContent = grab("max_pressure") || "12 bar";
+  $("m-boiler").textContent = grab("boiler") || "93C";
+  $("m-pressure").textContent = grab("max_pressure") || "12bar";
   $("m-grinder").textContent = (grab("grinder") || "generic").replace(/"/g, "");
+}
+
+function present(payload) {
+  const copy = outcomeCopy(state.intent, payload);
+  const diagnostics = payload.diagnostics || [];
+  renderDiagnostics(diagnostics);
+  state.errorLines = errorLines(diagnostics, payload.trace);
+  state.lastDiagnostics = diagnostics;
+  state.lastTrace = payload.trace || null;
+  $("editor-panel").classList.toggle("has-error", state.errorLines.length > 0);
+  syncGutter();
+  renderVisual();
+  if (!payload.trace) {
+    clearOutput("Not run");
+    $("duration-pill").textContent = "—";
+  } else {
+    renderTrace(payload.trace);
+    $("duration-pill").textContent = fmtClock(payload.trace.duration_s);
+  }
+  setChartNote(chartNote(state.intent, payload.trace));
+  showBanner(copy.tone, copy.title, copy.detail);
+  setStatus(copy.status, copy.statusText);
+  if (state.view === "code" && state.errorLines.length) jumpToLine(state.errorLines[0]);
 }
 
 // ----------------------------------------------------------------- actions
 async function check() {
   if (state.running) return;
+  const token = ++state.token;
   setBusy(true);
   hideBanner();
+  const intent = state.intent === "units" ? "units" : "check";
   try {
     const result = await api("/api/check", { code: $("code").value });
-    renderDiagnostics(result.diagnostics || []);
-    const errors = (result.diagnostics || []).filter((d) => d.severity === "error");
-    if (result.ok) {
-      setStatus("ok", "检查通过");
-      showBanner("warn", "静态检查通过", "没有错误。按 ⌘↵ 或点击“运行”在虚拟机上执行。");
-    } else {
-      setStatus("bad", "检查失败");
-      showBanner("bad", "静态检查未通过", `${errors.length} 个错误 — 修正后再运行。`);
+    if (token !== state.token) return;
+    if (result.ok && intent !== "units") {
+      renderDiagnostics(result.diagnostics || []);
+      state.errorLines = [];
+      state.lastDiagnostics = result.diagnostics || [];
+      state.lastTrace = null;
+      $("editor-panel").classList.remove("has-error");
+      syncGutter();
+      renderVisual();
+      const copy = outcomeCopy("check", result);
+      showBanner(copy.tone, copy.title, copy.detail);
+      setStatus(copy.status, copy.statusText);
+      return;
     }
+    const previous = state.intent;
+    state.intent = intent;
+    present(result);
+    state.intent = previous === "units" ? "units" : state.intent;
   } catch (error) {
-    setStatus("bad", "无法连接");
-    showBanner("bad", "后端不可用", `${error.message} — 请用 crema serve 启动。`);
+    if (token !== state.token) return;
+    setStatus("bad", "Unavailable");
+    showBanner("bad", "Crema is unavailable", shortError(error));
   } finally {
-    setBusy(false);
+    if (token === state.token) setBusy(false);
   }
 }
 
 async function run() {
   if (state.running) return;
-  setBusy(true);
-  hideBanner();
-  try {
-    const seed = Number.parseInt($("seed").value, 10) || 0;
-    const result = await api("/api/run", { code: $("code").value, seed });
-    renderDiagnostics(result.diagnostics || []);
-    if (!result.trace) {
-      setStatus("bad", "未运行");
-      showBanner("bad", "编译失败", "先修正诊断列表里的错误，再运行。");
-      return;
+  const token = ++state.token;
+  const code = $("code").value;
+  const seed = currentSeed();
+  const showcase = state.showcases.find((item) => item.id === state.pressed && item.code === code);
+  let showedCache = false;
+  if (showcase) {
+    const cached = await cachedShowcase(showcase.id, seed);
+    if (token !== state.token) return;
+    if (cached) {
+      present(cached);
+      showedCache = true;
     }
-    renderTrace(result.trace);
+  }
+  if (!showedCache) {
+    setBusy(true);
+    setStatus("live", "Running…");
+  }
+  try {
+    const result = await api("/api/run", { code, seed });
+    if (token !== state.token) return;
+    present(result);
   } catch (error) {
-    setStatus("bad", "请求失败");
-    showBanner("bad", "运行失败", error.message);
+    if (token !== state.token) return;
+    if (!showedCache) {
+      setStatus("bad", "Run failed");
+      showBanner("bad", "Run failed", shortError(error));
+    }
   } finally {
-    setBusy(false);
+    if (token === state.token) setBusy(false);
   }
 }
 
@@ -224,34 +475,20 @@ function renderDiagnostics(diagnostics) {
 }
 
 // ----------------------------------------------------------------- output
-function clearOutput() {
+function clearOutput(emptyLabel = "Run a demo") {
   $("metrics").innerHTML = "";
-  $("timeline").innerHTML = `<div class="tl-empty">等待运行…</div>`;
-  $("log").innerHTML = `<div class="log-empty">等待运行…</div>`;
+  $("timeline").innerHTML = `<div class="tl-empty">No steps yet</div>`;
+  $("log").innerHTML = `<div class="log-empty">No events yet</div>`;
   $("timeline-total").textContent = "—";
   $("log-count").textContent = "—";
+  setChartNote("Run a demo to draw the extraction curve.");
+  const label = escapeHtml(emptyLabel);
   for (const id of ["chart-shot", "chart-temp"]) {
-    $(id).innerHTML = `<text x="170" y="80" text-anchor="middle" class="chart-empty">等待运行</text>`;
+    $(id).innerHTML = `<text x="170" y="80" text-anchor="middle" class="chart-empty">${label}</text>`;
   }
 }
 
 function renderTrace(trace) {
-  const status = trace.status;
-  const label = STATUS_LABEL[status] || status;
-  $("duration-pill").textContent = fmtClock(trace.duration_s);
-  setStatus(
-    status === "ok" ? "ok" : status === "assert_failed" ? "warn" : "bad",
-    label
-  );
-
-  if (trace.failure) {
-    const failure = trace.failure;
-    const where = failure.line ? `第 ${failure.line} 行 · ` : "";
-    showBanner(status === "assert_failed" ? "warn" : "bad", `${label}`, `${where}${failure.message}`);
-  } else {
-    hideBanner();
-  }
-
   renderMetrics(trace);
   renderShotChart(trace);
   renderTempChart(trace);
@@ -269,7 +506,7 @@ function renderMetrics(trace) {
   const rows = summary(trace);
   const box = $("metrics");
   if (!rows.length) {
-    box.innerHTML = `<div class="metric"><div class="k">结果</div><div class="v">${escapeHtml(STATUS_LABEL[trace.status] || trace.status)}</div></div>`;
+    box.innerHTML = `<div class="metric"><div class="k">Result</div><div class="v">${escapeHtml(trace.status || "—")}</div></div>`;
     return;
   }
   box.innerHTML = rows
@@ -296,28 +533,30 @@ function renderShotChart(trace) {
   const svg = $("chart-shot");
   const samples = trace.samples || [];
   if (!samples.length) {
-    svg.innerHTML = `<text x="170" y="80" text-anchor="middle" class="chart-empty">无采样数据</text>`;
+    svg.innerHTML = `<text x="170" y="80" text-anchor="middle" class="chart-empty">No samples</text>`;
     return;
   }
-  const window = shotWindow(trace.steps || [], samples, trace.duration_s);
-  const points = window.points;
+  const frame = shotWindow(trace.steps || [], samples, trace.duration_s);
+  const points = frame.points;
   if (!points.length) {
-    svg.innerHTML = `<text x="170" y="80" text-anchor="middle" class="chart-empty">无萃取窗口</text>`;
+    svg.innerHTML = `<text x="170" y="80" text-anchor="middle" class="chart-empty">No extraction window</text>`;
     return;
   }
   const { w, h, pad } = chartShell();
   const plotW = w - pad.l - pad.r;
   const plotH = h - pad.t - pad.b;
-  const span = Math.max(0.1, window.t1 - window.t0);
+  const span = Math.max(0.1, frame.t1 - frame.t0);
   const weightMax = Math.max(40, niceMax(Math.max(...points.map((p) => p.weight))));
-  const pressureMax = Math.max(12, niceMax(Math.max(...points.map((p) => p.pressure))));
+  const peak = Math.max(...points.map((p) => p.pressure));
+  const pressureMax = Math.max(12, niceMax(peak));
+  const limit = Number(trace.program && trace.program.max_pressure);
 
   const weightPath = linePath(
-    points.map((p) => ({ x: p.t - window.t0, v: p.weight })),
+    points.map((p) => ({ x: p.t - frame.t0, v: p.weight })),
     { w, h, pad, min: 0, max: weightMax, tMax: span }
   );
   const pressurePath = linePath(
-    points.map((p) => ({ x: p.t - window.t0, v: p.pressure })),
+    points.map((p) => ({ x: p.t - frame.t0, v: p.pressure })),
     { w, h, pad, min: 0, max: pressureMax, tMax: span }
   );
   const base = pad.t + plotH;
@@ -333,13 +572,23 @@ function renderShotChart(trace) {
     grid += `<text class="ax" x="${w - pad.r + 6}" y="${(y + 3).toFixed(1)}">${Math.round(pressureMax * (1 - i / 4))}</text>`;
   }
 
+  let limitMark = "";
+  if (Number.isFinite(limit) && peak > limit && limit > 0 && limit <= pressureMax) {
+    const y = pad.t + (1 - limit / pressureMax) * plotH;
+    limitMark = `
+      <line class="line-limit" x1="${pad.l}" x2="${w - pad.r}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/>
+      <text class="limit-label" x="${pad.l + 4}" y="${Math.max(12, y - 3).toFixed(1)}">${fmtNum(limit)} bar limit</text>
+    `;
+  }
+
   svg.innerHTML = `
     ${grid}
+    ${limitMark}
     <path class="area-weight" d="${areaPath}"/>
     <path class="line-weight" d="${weightPath}"/>
     <path class="line-pressure" d="${pressurePath}"/>
-    <text class="unit weight" x="${pad.l}" y="9">出液 g</text>
-    <text class="unit pressure" x="${w - pad.r}" y="9" text-anchor="end">压力 bar</text>
+    <text class="unit weight" x="${pad.l}" y="9">yield g</text>
+    <text class="unit pressure" x="${w - pad.r}" y="9" text-anchor="end">bar</text>
     <text class="ax" x="${pad.l}" y="${h - 5}">0s</text>
     <text class="ax" x="${w - pad.r}" y="${h - 5}" text-anchor="end">${fmtNum(span)}s</text>
   `;
@@ -349,7 +598,7 @@ function renderTempChart(trace) {
   const svg = $("chart-temp");
   const samples = trace.samples || [];
   if (!samples.length) {
-    svg.innerHTML = `<text x="170" y="80" text-anchor="middle" class="chart-empty">无采样数据</text>`;
+    svg.innerHTML = `<text x="170" y="80" text-anchor="middle" class="chart-empty">No samples</text>`;
     return;
   }
   const { w, h, pad } = chartShell();
@@ -379,8 +628,8 @@ function renderTempChart(trace) {
     ${targetY != null ? `<line class="line-target" x1="${pad.l}" x2="${w - pad.r}" y1="${targetY.toFixed(1)}" y2="${targetY.toFixed(1)}"/>` : ""}
     <path class="line-boiler" d="${boiler}"/>
     <path class="line-milk" d="${milk}"/>
-    <text class="unit weight" x="${pad.l}" y="9">锅炉 °C</text>
-    <text class="unit" x="${w - pad.r}" y="9" text-anchor="end" fill="#f0d9b5">奶温 °C</text>
+    <text class="unit weight" x="${pad.l}" y="9">boiler °C</text>
+    <text class="unit" x="${w - pad.r}" y="9" text-anchor="end" fill="#f0d9b5">milk °C</text>
     <text class="ax" x="${pad.l}" y="${h - 5}">0s</text>
     <text class="ax" x="${w - pad.r}" y="${h - 5}" text-anchor="end">${fmtNum(total)}s</text>
   `;
@@ -391,7 +640,7 @@ function renderTimeline(trace) {
   const rows = stepRows(trace.steps || [], trace.duration_s);
   $("timeline-total").textContent = fmtClock(trace.duration_s);
   if (!rows.length) {
-    container.innerHTML = `<div class="tl-empty">没有执行步骤</div>`;
+    container.innerHTML = `<div class="tl-empty">No steps</div>`;
     return;
   }
   container.innerHTML = rows
@@ -413,9 +662,9 @@ function renderTimeline(trace) {
 
 function renderLog(trace) {
   const entries = trace.log || [];
-  $("log-count").textContent = entries.length ? `${entries.length} 条` : "0 条";
+  $("log-count").textContent = entries.length ? `${entries.length}` : "0";
   if (!entries.length) {
-    $("log").innerHTML = `<div class="log-empty">本次运行没有日志</div>`;
+    $("log").innerHTML = `<div class="log-empty">No events this run</div>`;
     return;
   }
   $("log").innerHTML = entries
@@ -426,6 +675,98 @@ function renderLog(trace) {
       </div>`
     )
     .join("");
+}
+
+function setView(mode) {
+  state.view = mode === "code" ? "code" : "visual";
+  const panel = $("editor-panel");
+  panel.dataset.view = state.view;
+  const visual = state.view === "visual";
+  $("view-visual").classList.toggle("active", visual);
+  $("view-code").classList.toggle("active", !visual);
+  $("view-visual").setAttribute("aria-selected", visual ? "true" : "false");
+  $("view-code").setAttribute("aria-selected", visual ? "false" : "true");
+  if (visual) renderVisual();
+}
+
+function renderVisual() {
+  const box = $("visual");
+  if (!box) return;
+  const source = $("code").value;
+  const view = parseRecipeView(source);
+  if (!view.useful) {
+    box.innerHTML = `<div class="visual-empty">
+      <b>This recipe does not fit the visual panel</b>
+      <p>The source is still intact. Open Code to edit it directly.</p>
+      <button class="btn" type="button" id="show-code">Open code</button>
+    </div>`;
+    return;
+  }
+
+  const machine = view.machine
+    ? `<section class="visual-card">
+        <h3>${escapeHtml(view.machine.name)}</h3>
+        <dl class="visual-settings">${view.machine.settings.map((item) =>
+          `<div><dt>${escapeHtml(item.label)}</dt><dd>${escapeHtml(item.value)}</dd></div>`
+        ).join("")}</dl>
+      </section>`
+    : "";
+
+  const diagnostics = state.lastDiagnostics || [];
+  const errors = diagnostics.filter((item) => item.severity === "error");
+  const unitCards = view.unitMixes.map((mix) => {
+    const diag = errors.find((item) => item.line === mix.line) || errors[0];
+    const detail = diag ? `${diag.code} ${diag.message}` : "Grams and degrees are different types.";
+    return `<section class="callout bad">
+      <b>Units are types</b>
+      <p><code>${escapeHtml(mix.expression)}</code> cannot be added.</p>
+      <p>${escapeHtml(detail)}</p>
+      <button class="btn" type="button" data-jump="${mix.line}">Show line ${mix.line}</button>
+    </section>`;
+  }).join("");
+
+  const failure = state.lastTrace && state.lastTrace.failure;
+  const conflict = view.pressureConflict
+    ? `<section class="callout bad">
+        <b>Above the machine limit</b>
+        <p>Brew pressure is <strong>${fmtNum(view.pressureConflict.target)} bar</strong>. This machine stops at <strong>${fmtNum(view.pressureConflict.limit)} bar</strong>.</p>
+        ${failure && /overpressure/i.test(failure.message || "") ? `<p>${escapeHtml(failure.message)}</p>` : ""}
+        <button class="btn" type="button" data-jump="${view.pressureConflict.line}">Show the extract line</button>
+      </section>`
+    : "";
+
+  const otherErrors = errors
+    .filter((item) => !view.unitMixes.some((mix) => mix.line === item.line))
+    .map((item) => `<section class="callout bad">
+      <b>${escapeHtml(item.code || "Error")}</b>
+      <p>${escapeHtml(item.message)}</p>
+      ${item.line ? `<button class="btn" type="button" data-jump="${item.line}">Show line ${item.line}</button>` : ""}
+    </section>`).join("");
+
+  const controls = view.parameters.map((item) => {
+    const shown = formatParameter(item, item.value);
+    const display = item.suffix ? shown.replace(item.suffix, ` ${item.unit}`) : `${shown} ${item.unit}`;
+    return `<label class="param">
+      <span>${escapeHtml(item.label)} <b class="param-value">${escapeHtml(display)}</b></span>
+      <input type="range" data-param="${escapeHtml(item.id)}" min="${item.min}" max="${item.max}" step="${item.step}" value="${item.value}" />
+    </label>`;
+  }).join("");
+
+  const pipeline = view.steps.map((step, index) =>
+    `<li class="step op-${escapeHtml(step.op)}">
+      <span>${index + 1}</span>
+      <div><b>${escapeHtml(step.label)}</b><small>${escapeHtml(step.detail)}</small></div>
+    </li>`
+  ).join("");
+
+  box.innerHTML = `
+    ${unitCards}
+    ${conflict}
+    ${otherErrors}
+    ${machine}
+    ${controls ? `<section class="visual-card"><h3>Parameters</h3><div class="param-grid">${controls}</div><p class="visual-note">Sliders rewrite the .brew source. Run uses this recipe.</p></section>` : ""}
+    ${pipeline ? `<section class="visual-card"><h3>${escapeHtml(view.recipe || "Recipe")}</h3><ol class="pipeline">${pipeline}</ol></section>` : ""}
+  `;
 }
 
 // ------------------------------------------------------------------ wiring
@@ -440,7 +781,16 @@ function insertTab(event) {
 
 function wire() {
   const code = $("code");
-  code.addEventListener("input", syncGutter);
+  code.addEventListener("input", () => {
+    syncGutter();
+    if (state.loadedCode != null && code.value !== state.loadedCode) {
+      state.intent = "edit";
+      state.loadedCode = null;
+      state.active = null;
+      setShowcasePressed(null);
+      renderRecipes();
+    }
+  });
   code.addEventListener("scroll", syncGutterScroll);
   code.addEventListener("keydown", (event) => {
     if (event.key === "Tab") insertTab(event);
@@ -449,32 +799,60 @@ function wire() {
       run();
     }
   });
-  $("run-btn").addEventListener("click", run);
-  $("check-btn").addEventListener("click", check);
+  $("run-btn").addEventListener("click", () => run());
+  $("check-btn").addEventListener("click", () => check());
   $("seed").addEventListener("keydown", (event) => {
     if (event.key === "Enter") run();
+  });
+  for (const button of document.querySelectorAll("[data-showcase]")) {
+    button.addEventListener("click", () => activateShowcase(button.dataset.showcase));
+  }
+  $("view-visual").addEventListener("click", () => setView("visual"));
+  $("view-code").addEventListener("click", () => setView("code"));
+  $("visual").addEventListener("input", (event) => {
+    const id = event.target.dataset.param;
+    if (!id) return;
+    const next = applyRecipeParameter($("code").value, id, event.target.value);
+    $("code").value = next;
+    state.loadedCode = next;
+    syncGutter();
+    const view = parseRecipeView(next);
+    const parameter = view.parameters.find((item) => item.id === id);
+    const label = event.target.closest(".param")?.querySelector(".param-value");
+    if (parameter && label) {
+      const shown = formatParameter(parameter, parameter.value);
+      label.textContent = parameter.suffix ? shown.replace(parameter.suffix, ` ${parameter.unit}`) : `${shown} ${parameter.unit}`;
+    }
+  });
+  $("visual").addEventListener("change", (event) => {
+    if (event.target.dataset.param) renderVisual();
+  });
+  $("visual").addEventListener("click", (event) => {
+    const jump = event.target.closest("[data-jump]");
+    if (jump) {
+      setView("code");
+      jumpToLine(Number(jump.dataset.jump));
+      return;
+    }
+    if (event.target.id === "show-code") setView("code");
   });
 }
 
 async function boot() {
   wire();
   clearOutput();
+  setStatus("live", "Connecting…");
   try {
-    const result = await api("/api/recipes");
-    state.recipes = result.recipes || [];
+    state.backend = await detectBackend();
+    const catalog = await api("/api/recipes");
+    state.recipes = catalog.recipes || [];
+    state.showcases = await loadShowcases();
     renderRecipes();
-    if (!state.recipes.length) {
-      setStatus("bad", "没有配方");
-      showBanner("bad", "配方库为空", "把 .brew 文件放进 recipes/ 后刷新。");
-      return;
-    }
-    const preferred =
-      state.recipes.find((recipe) => recipe.name === "espresso.brew") || state.recipes[0];
-    selectRecipe(preferred.name, { autorun: true });
+    if (!state.showcases.length) throw new Error("no demos are available");
+    await activateShowcase("espresso");
   } catch (error) {
-    setStatus("bad", "离线");
-    showBanner("bad", "无法连接 Crema 后端", `${error.message} — 请在项目目录运行 crema serve。`);
-    previewMachine("");
+    setStatus("bad", "Offline");
+    showBanner("bad", "Crema is unavailable", shortError(error));
   }
 }
 

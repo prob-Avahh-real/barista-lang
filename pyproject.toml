@@ -23,8 +23,11 @@ crema = "crema.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-crema = ["web/*", "recipes/*.brew"]
+crema = ["web/*", "web/showcases/*", "web/showcases/results/*", "recipes/*.brew"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.vercel]
+entrypoint = "app:app"

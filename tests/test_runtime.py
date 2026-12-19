@@ -80,6 +80,7 @@ def test_overpressure_trips_a_machine_fault():
     assert trace["status"] == "fault"
     assert "overpressure" in trace["failure"]["message"]
     assert trace["failure"]["line"] == 5
+    assert trace["samples"][-1]["pressure"] > 12.25
 
 
 def test_empty_basket_fault():

@@ -1,11 +1,14 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#140e0c" />
-    <meta name="description" content="Crema — 智能咖啡师的编程系统：写配方、静态检查、虚拟机萃取。" />
-    <title>Crema · 智能咖啡师编程系统</title>
+    <meta
+      name="description"
+      content="Crema is a recipe language for espresso machines: units are types, unsafe recipes halt, and every run is a replayable trace."
+    />
+    <title>Crema · espresso recipe IDE</title>
     <link rel="stylesheet" href="/style.css" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -20,50 +23,84 @@
         </svg>
         <div class="brand-text">
           <b>CREMA</b>
-          <span>智能咖啡师编程系统</span>
+          <span>Programming system for espresso machines</span>
         </div>
       </div>
       <div class="top-status">
-        <span id="status-pill" class="pill idle">模拟机 · 待机</span>
+        <span id="status-pill" class="pill idle">Simulator · idle</span>
         <span id="duration-pill" class="pill ghost">—</span>
       </div>
     </header>
 
+    <section class="showcase" aria-label="Guided demos">
+      <div class="showcase-intro">
+        <b>Try Crema</b>
+        <span>A recipe language for espresso machines. Run a demo, or edit any recipe and press Run.</span>
+      </div>
+      <div class="showcase-grid" id="showcase-row">
+        <button class="showcase-btn" type="button" data-showcase="espresso" aria-pressed="false">
+          <span class="kicker kicker-run">Run</span>
+          <strong>Espresso extraction</strong>
+          <p>Full shot on the simulator. The curve, temperatures, and timeline are one virtual-clock replay.</p>
+        </button>
+        <button class="showcase-btn" type="button" data-showcase="units" aria-pressed="false">
+          <span class="kicker kicker-check">Compile</span>
+          <strong>Units as types</strong>
+          <p>Loads <code>18g + 93C</code> and highlights the compile error. Grams and degrees stay out of the machine.</p>
+        </button>
+        <button class="showcase-btn" type="button" data-showcase="safety" aria-pressed="false">
+          <span class="kicker kicker-stop">Halt</span>
+          <strong>Safety cutoff</strong>
+          <p>A 14 bar extraction on a 12 bar machine. It compiles, then the simulator trips and keeps the trace.</p>
+        </button>
+      </div>
+    </section>
+
     <main class="layout">
       <aside class="panel recipes-panel">
         <div class="panel-head">
-          <h2>配方库</h2>
+          <h2>Library</h2>
           <span id="recipe-count" class="count">—</span>
         </div>
         <div id="recipe-list" class="recipe-list" role="list"></div>
         <div class="machine-card">
           <div class="machine-title">
             <span class="led"></span>
-            <span id="machine-name">虚拟机</span>
+            <span id="machine-name">Simulator</span>
           </div>
           <dl>
-            <div><dt>锅炉目标</dt><dd id="m-boiler">—</dd></div>
-            <div><dt>压力上限</dt><dd id="m-pressure">—</dd></div>
-            <div><dt>磨豆机</dt><dd id="m-grinder">—</dd></div>
+            <div><dt>Boiler target</dt><dd id="m-boiler">—</dd></div>
+            <div><dt>Pressure limit</dt><dd id="m-pressure">—</dd></div>
+            <div><dt>Grinder</dt><dd id="m-grinder">—</dd></div>
           </dl>
-          <p class="machine-note">本地确定性模拟 · 非真实设备</p>
+          <p class="machine-note">Deterministic model. This is not a real machine.</p>
         </div>
       </aside>
 
-      <section class="panel editor-panel">
+      <section class="panel editor-panel" id="editor-panel" data-view="visual">
         <div class="panel-head">
-          <h2 id="file-name" class="file-name">espresso.brew</h2>
+          <div class="file-tools">
+            <h2 id="file-name" class="file-name">espresso.brew</h2>
+            <div class="view-toggle" role="tablist" aria-label="Recipe view">
+              <button id="view-visual" class="seg active" type="button" role="tab" aria-selected="true">Visual</button>
+              <button id="view-code" class="seg" type="button" role="tab" aria-selected="false">Code</button>
+            </div>
+          </div>
           <div class="toolbar">
             <label class="seed-field">seed
               <input id="seed" type="number" value="7" min="0" max="9999" inputmode="numeric" />
             </label>
-            <button id="check-btn" class="btn" type="button">检查</button>
-            <button id="run-btn" class="btn primary" type="button">运行 <kbd>⌘↵</kbd></button>
+            <button id="check-btn" class="btn" type="button">Check</button>
+            <button id="run-btn" class="btn primary" type="button">Run <kbd>⌘↵</kbd></button>
           </div>
         </div>
+        <div id="visual" class="visual" role="tabpanel"></div>
         <div class="editor-wrap">
           <div id="gutter" class="gutter" aria-hidden="true"></div>
-          <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="配方源码"></textarea>
+          <div class="code-stack">
+            <pre id="highlights" class="code-face" aria-hidden="true"></pre>
+            <textarea id="code" class="code-face" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Recipe source" placeholder="Loading the espresso recipe…"></textarea>
+          </div>
         </div>
         <div id="diagnostics" class="diagnostics" aria-live="polite"></div>
       </section>
@@ -71,28 +108,29 @@
       <section class="panel output-panel">
         <div id="banner" class="banner hidden" role="status"></div>
         <div id="metrics" class="metrics"></div>
+        <p id="chart-note" class="chart-note">Run a demo to draw the extraction curve.</p>
         <div class="charts">
           <figure class="chart-card">
-            <figcaption><span>萃取曲线</span><em>重量 / 压力</em></figcaption>
-            <svg id="chart-shot" viewBox="0 0 340 150" role="img" aria-label="萃取曲线"></svg>
+            <figcaption><span>Extraction</span><em>yield / pressure</em></figcaption>
+            <svg id="chart-shot" viewBox="0 0 340 150" role="img" aria-label="Extraction curve"></svg>
           </figure>
           <figure class="chart-card">
-            <figcaption><span>热系统</span><em>锅炉 / 奶温</em></figcaption>
-            <svg id="chart-temp" viewBox="0 0 340 150" role="img" aria-label="温度曲线"></svg>
+            <figcaption><span>Heat</span><em>boiler / milk</em></figcaption>
+            <svg id="chart-temp" viewBox="0 0 340 150" role="img" aria-label="Temperature curves"></svg>
           </figure>
         </div>
         <div class="timeline-card">
-          <div class="section-title"><span>时间线</span><span id="timeline-total" class="muted">—</span></div>
+          <div class="section-title"><span>Timeline</span><span id="timeline-total" class="muted">—</span></div>
           <div id="timeline" class="timeline"></div>
         </div>
         <div class="log-card">
-          <div class="section-title"><span>事件</span><span id="log-count" class="muted">—</span></div>
+          <div class="section-title"><span>Events</span><span id="log-count" class="muted">—</span></div>
           <div id="log" class="log"></div>
         </div>
       </section>
     </main>
 
-    <footer class="footer">Crema v0.1 · 配方即程序 · 运行在确定性虚拟机上</footer>
+    <footer class="footer">Crema v0.1 · deterministic espresso simulator · no API key</footer>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

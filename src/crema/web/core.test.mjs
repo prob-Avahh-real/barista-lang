@@ -2,11 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  applyRecipeParameter,
+  assertProgramSource,
   axisTicks,
+  chartNote,
+  errorLines,
   fmtClock,
   fmtNum,
   linePath,
   niceMax,
+  outcomeCopy,
+  parseRecipeView,
   pct,
   qualityBand,
   shotWindow,
@@ -83,8 +89,8 @@ test("stepRows groups by task and drops the parallel container", () => {
   ];
   const rows = stepRows(steps, 70);
   assert.equal(rows.length, 3);
-  assert.equal(rows[0].label, "主流程");
-  assert.equal(rows[1].label, "并行 1");
+  assert.equal(rows[0].label, "Main");
+  assert.equal(rows[1].label, "Parallel 1");
   const extract = rows[1].items[0];
   assert.equal(extract.leftPct.toFixed(1), "57.1");
   assert.ok(extract.widthPct > 39 && extract.widthPct < 41);
@@ -108,6 +114,152 @@ test("shotWindow focuses on the extraction", () => {
   assert.equal(window.t1, 72);
   assert.equal(window.points[0].t, 38);
   assert.equal(window.points.at(-1).t, 72);
+});
+
+test("shotWindow keeps a cutoff sample that rounds past the run duration", () => {
+  const window = shotWindow(
+    [{ op: "extract", start: 49, end: 50.49 }],
+    [{ t: 49.5, pressure: 9 }, { t: 50.51, pressure: 12.28 }],
+    50.49,
+    1.5
+  );
+  assert.equal(window.points.at(-1).pressure, 12.28);
+});
+
+test("summary shows the pressure that tripped a cutoff", () => {
+  const rows = summary({
+    duration_s: 50,
+    metrics: { cup_ml: 1.5 },
+    samples: [
+      { pressure: 3, boiler: 90 },
+      { pressure: 12.3, boiler: 93.4 },
+    ],
+  });
+  const peak = rows.find((row) => row.key === "peak");
+  assert.equal(peak.value, "12.3");
+  assert.equal(peak.tone, "bad");
+  assert.equal(rows.find((row) => row.key === "boiler").value, "93.4");
+});
+
+test("outcome copy for the three guided demos", () => {
+  const units = outcomeCopy("units", {
+    ok: false,
+    diagnostics: [{ severity: "error", code: "E102", message: "cannot add g and °C", line: 11 }],
+    trace: null,
+  });
+  assert.equal(units.title, "Units are types");
+  assert.match(units.detail, /Line 11: cannot add g and °C/);
+
+  const safety = outcomeCopy("safety", {
+    ok: false,
+    diagnostics: [],
+    trace: {
+      status: "fault",
+      duration_s: 50.5,
+      failure: { message: "group overpressure: 12.3 bar (limit 12.0 bar)", line: 17 },
+      metrics: {},
+    },
+  });
+  assert.equal(safety.title, "Safety cutoff");
+  assert.match(safety.detail, /12\.3 bar/);
+
+  const shot = outcomeCopy("espresso", {
+    ok: true,
+    diagnostics: [],
+    trace: {
+      status: "ok",
+      duration_s: 70.2,
+      metrics: { shot: { yield_g: 36, time_s: 27.1, ratio: 2, quality: 97.4 } },
+    },
+  });
+  assert.equal(shot.tone, "ok");
+  assert.match(shot.detail, /36 g in 27.1 s/);
+  assert.match(chartNote("espresso", shot && { status: "ok", metrics: { shot: {} } }), /Gold is yield/);
+  assert.match(chartNote("units", null), /extraction curve/);
+});
+
+test("errorLines keeps compile and fault lines distinct", () => {
+  assert.deepEqual(
+    errorLines(
+      [
+        { severity: "error", line: 11 },
+        { severity: "warning", line: 3 },
+      ],
+      { failure: { line: 17 } }
+    ),
+    [11, 17]
+  );
+  assert.deepEqual(errorLines([{ severity: "error", line: 4 }], { failure: { line: 4 } }), [4]);
+});
+
+test("assertProgramSource rejects an HTML fallback page", () => {
+  assert.throws(
+    () => assertProgramSource("<!doctype html>\n<html lang=\"en\">", "text/html; charset=utf-8"),
+    /web page/
+  );
+  assert.throws(() => assertProgramSource("  <html><body>Crema</body></html>", "text/plain"), /web page/);
+  assert.equal(assertProgramSource("# Units\nlet bad = 18g + 93C\n", "application/octet-stream").includes("18g"), true);
+});
+
+const ESPRESSO = `# Espresso
+machine LineaMini {
+  boiler: 93C
+  max_pressure: 12bar
+  grinder: "Niche Zero"
+}
+let dose = 18g
+let ratio = 2.0
+recipe espresso(dose_g = dose) {
+  ready within 1C
+  grind dose_g at 12
+  tamp 12N
+  preinfuse 3s at 3bar
+  let shot = extract at 9bar
+    to dose_g * ratio
+    timeout 40s
+  serve "espresso"
+}
+`;
+
+test("visual view reads espresso parameters and steps", () => {
+  const view = parseRecipeView(ESPRESSO);
+  assert.equal(view.useful, true);
+  assert.equal(view.recipe, "espresso");
+  assert.equal(view.machine.name, "LineaMini");
+  assert.equal(view.parameters.find((item) => item.id === "dose").value, 18);
+  assert.equal(view.parameters.find((item) => item.id === "ratio").value, 2);
+  assert.equal(view.parameters.find((item) => item.id === "grind").value, 12);
+  assert.equal(view.parameters.find((item) => item.id === "extract-pressure").value, 9);
+  assert.equal(view.parameters.find((item) => item.id === "timeout").value, 40);
+  assert.deepEqual(view.steps.map((step) => step.op), [
+    "ready", "grind", "tamp", "preinfuse", "extract", "serve",
+  ]);
+  assert.equal(view.pressureConflict, null);
+});
+
+test("parameter edits rewrite the brew source and stay readable", () => {
+  const next = applyRecipeParameter(ESPRESSO, "dose", 20);
+  assert.match(next, /let dose = 20g/);
+  assert.equal(parseRecipeView(next).parameters.find((item) => item.id === "dose").value, 20);
+  const ratio = applyRecipeParameter(ESPRESSO, "ratio", 2.5);
+  assert.match(ratio, /let ratio = 2\.5/);
+  const grind = applyRecipeParameter(next, "grind", 15);
+  assert.match(grind, /grind dose_g at 15/);
+  assert.match(grind, /let dose = 20g/);
+});
+
+test("units and safety presets are visible without opening the source", () => {
+  const units = parseRecipeView("let bad = 18g + 93C\nrecipe never() { serve \"x\" }\n");
+  assert.equal(units.unitMixes[0].expression, "18g + 93C");
+  assert.equal(units.unitMixes[0].line, 1);
+  const safety = parseRecipeView("machine M { max_pressure: 12bar }\nextract at 14bar\n");
+  assert.equal(safety.pressureConflict.target, 14);
+  assert.equal(safety.pressureConflict.limit, 12);
+});
+
+test("unstructured source leaves the visual panel", () => {
+  const view = parseRecipeView("hello there\nthis is not a recipe\n");
+  assert.equal(view.useful, false);
 });
 
 test("pct clamps", () => {

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test src/crema/web/core.test.mjs"
+    "test": "node --test src/crema/web/core.test.mjs src/crema/web/spa.test.mjs",
+    "build": "node tools/stage_public.mjs"
   }
 }

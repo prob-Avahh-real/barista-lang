@@ -18,7 +18,6 @@ import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
@@ -48,6 +47,180 @@ def list_recipes() -> list[dict[str, str]]:
     return out
 
 
+JSON_TYPE = "application/json; charset=utf-8"
+
+
+def _response(status: int, body: bytes, ctype: str) -> tuple[int, bytes, str]:
+    return status, body, ctype
+
+
+def _json_response(status: int, payload: Any) -> tuple[int, bytes, str]:
+    return _response(status, _json_bytes(payload), JSON_TYPE)
+
+
+def _parse_json_body(raw: bytes) -> dict[str, Any]:
+    if len(raw) > MAX_BODY:
+        raise ValueError("request body too large")
+    if not raw:
+        raw = b"{}"
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"invalid JSON: {exc}") from None
+    if not isinstance(data, dict):
+        raise ValueError("JSON body must be an object")
+    return data
+
+
+def _static_response(url_path: str) -> tuple[int, bytes, str]:
+    root = web_dir().resolve()
+    rel = "index.html" if url_path in ("/", "") else url_path.lstrip("/")
+    target = (root / rel).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError:
+        return _json_response(403, {"ok": False, "error": "forbidden"})
+    if not target.is_file():
+        return _json_response(404, {"ok": False, "error": "not found"})
+    ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+        ctype += "; charset=utf-8"
+    try:
+        body = target.read_bytes()
+    except OSError:
+        return _json_response(500, {"ok": False, "error": "cannot read asset"})
+    return _response(200, body, ctype)
+
+
+def _run_payload(data: dict[str, Any]) -> tuple[int, bytes, str]:
+    code = data.get("code")
+    if not isinstance(code, str) or not code.strip():
+        return _json_response(400, {"ok": False, "error": "missing `code`"})
+
+    result = compile_source(code)
+    if not result.ok:
+        return _json_response(
+            200,
+            {
+                "ok": False,
+                "diagnostics": [d.to_dict() for d in result.diagnostics],
+                "trace": None,
+            },
+        )
+    recipe = data.get("recipe") or None
+    if recipe is not None and not isinstance(recipe, str):
+        return _json_response(400, {"ok": False, "error": "`recipe` must be a string"})
+    params: dict[str, Any] = {}
+    raw_params = data.get("params") or {}
+    if not isinstance(raw_params, dict):
+        return _json_response(400, {"ok": False, "error": "`params` must be an object"})
+    try:
+        from .cli import parse_param
+
+        for name, raw in raw_params.items():
+            if isinstance(raw, str):
+                params[name] = parse_param(raw)
+            elif isinstance(raw, bool):
+                params[name] = raw
+            elif isinstance(raw, (int, float)):
+                from .values import Quantity
+
+                params[name] = Quantity(float(raw))
+            else:
+                raise ValueError(f"unsupported parameter value for {name}")
+    except Exception as exc:  # noqa: BLE001 - user input
+        return _json_response(400, {"ok": False, "error": f"bad parameter: {exc}"})
+    seed = data.get("seed", 7)
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        return _json_response(400, {"ok": False, "error": "`seed` must be an integer"})
+    trace = run_source(code, recipe=recipe, params=params, seed=seed)
+    return _json_response(
+        200,
+        {
+            "ok": trace["status"] == "ok",
+            "diagnostics": [d.to_dict() for d in result.diagnostics],
+            "trace": trace,
+        },
+    )
+
+
+def handle_request(method: str, path: str, body: bytes = b"") -> tuple[int, bytes, str]:
+    """Shared by the local server and the hosted WSGI app."""
+    route = unquote(urlparse(path).path or "/")
+    method = method.upper()
+    if method == "GET":
+        if route == "/api/health":
+            return _json_response(200, {"ok": True, "version": __version__})
+        if route == "/api/recipes":
+            return _json_response(200, {"ok": True, "recipes": list_recipes()})
+        if route.startswith("/api/"):
+            return _json_response(404, {"ok": False, "error": "unknown endpoint"})
+        return _static_response(route)
+    if method != "POST":
+        return _json_response(405, {"ok": False, "error": "method not allowed"})
+    try:
+        data = _parse_json_body(body)
+    except ValueError as exc:
+        return _json_response(400, {"ok": False, "error": str(exc)})
+    code = data.get("code")
+    if route == "/api/check":
+        if not isinstance(code, str) or not code.strip():
+            return _json_response(400, {"ok": False, "error": "missing `code`"})
+        result = compile_source(code)
+        return _json_response(
+            200,
+            {
+                "ok": result.ok,
+                "diagnostics": [d.to_dict() for d in result.diagnostics],
+                "recipes": list(result.module.recipes) if result.module else [],
+            },
+        )
+    if route == "/api/run":
+        return _run_payload(data)
+    return _json_response(404, {"ok": False, "error": "unknown endpoint"})
+
+
+def app(environ: dict[str, Any], start_response: Any) -> list[bytes]:
+    """WSGI entrypoint. Hosted builds load this as `app:app`."""
+    try:
+        length = int(environ.get("CONTENT_LENGTH") or 0)
+    except (TypeError, ValueError):
+        start_response(
+            "400 Bad Request",
+            [("Content-Type", JSON_TYPE), ("X-Content-Type-Options", "nosniff")],
+        )
+        return [_json_bytes({"ok": False, "error": "invalid Content-Length"})]
+    if length > MAX_BODY:
+        start_response(
+            "413 Payload Too Large",
+            [("Content-Type", JSON_TYPE), ("X-Content-Type-Options", "nosniff")],
+        )
+        return [_json_bytes({"ok": False, "error": "request body too large"})]
+    raw = environ["wsgi.input"].read(length) if length else b""
+    status, payload, ctype = handle_request(
+        environ.get("REQUEST_METHOD", "GET"),
+        environ.get("PATH_INFO") or "/",
+        raw,
+    )
+    reason = "OK" if status == 200 else "Error"
+    try:
+        from http import HTTPStatus
+
+        reason = HTTPStatus(status).phrase
+    except ValueError:
+        pass
+    start_response(
+        f"{status} {reason}",
+        [
+            ("Content-Type", ctype),
+            ("Content-Length", str(len(payload))),
+            ("X-Content-Type-Options", "nosniff"),
+            ("Cache-Control", "no-store"),
+        ],
+    )
+    return [payload]
+
+
 class CremaHandler(BaseHTTPRequestHandler):
     server_version = f"Crema/{__version__}"
     protocol_version = "HTTP/1.1"
@@ -70,137 +243,29 @@ class CremaHandler(BaseHTTPRequestHandler):
     def _json(self, status: int, payload: Any) -> None:
         self._send(status, _json_bytes(payload), "application/json; charset=utf-8")
 
-    def _read_json(self) -> dict[str, Any]:
+    def _read_body(self) -> bytes:
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             raise ValueError("invalid Content-Length") from None
         if length > MAX_BODY:
             raise ValueError("request body too large")
-        raw = self.rfile.read(length) if length else b"{}"
-        try:
-            data = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError(f"invalid JSON: {exc}") from None
-        if not isinstance(data, dict):
-            raise ValueError("JSON body must be an object")
-        return data
+        return self.rfile.read(length) if length else b""
 
-    # -- routes ----------------------------------------------------------
-    def do_GET(self) -> None:  # noqa: N802 - http.server API
-        path = unquote(urlparse(self.path).path)
-        if path == "/api/health":
-            self._json(200, {"ok": True, "version": __version__})
-            return
-        if path == "/api/recipes":
-            self._json(200, {"ok": True, "recipes": list_recipes()})
-            return
-        if path.startswith("/api/"):
-            self._json(404, {"ok": False, "error": "unknown endpoint"})
-            return
-        self._serve_static(path)
-
-    def do_POST(self) -> None:  # noqa: N802 - http.server API
-        path = urlparse(self.path).path
+    def _dispatch(self) -> None:
         try:
-            data = self._read_json()
+            body = self._read_body() if self.command == "POST" else b""
         except ValueError as exc:
             self._json(400, {"ok": False, "error": str(exc)})
             return
+        status, payload, ctype = handle_request(self.command, self.path, body)
+        self._send(status, payload, ctype)
 
-        code = data.get("code")
-        if not isinstance(code, str) or not code.strip():
-            self._json(400, {"ok": False, "error": "missing `code`"})
-            return
+    def do_GET(self) -> None:  # noqa: N802 - http.server API
+        self._dispatch()
 
-        if path == "/api/check":
-            result = compile_source(code)
-            self._json(
-                200,
-                {
-                    "ok": result.ok,
-                    "diagnostics": [d.to_dict() for d in result.diagnostics],
-                    "recipes": list(result.module.recipes) if result.module else [],
-                },
-            )
-            return
-
-        if path == "/api/run":
-            result = compile_source(code)
-            if not result.ok:
-                self._json(
-                    200,
-                    {
-                        "ok": False,
-                        "diagnostics": [d.to_dict() for d in result.diagnostics],
-                        "trace": None,
-                    },
-                )
-                return
-            recipe = data.get("recipe") or None
-            if recipe is not None and not isinstance(recipe, str):
-                self._json(400, {"ok": False, "error": "`recipe` must be a string"})
-                return
-            params: dict[str, Any] = {}
-            raw_params = data.get("params") or {}
-            if not isinstance(raw_params, dict):
-                self._json(400, {"ok": False, "error": "`params` must be an object"})
-                return
-            try:
-                from .cli import parse_param
-
-                for name, raw in raw_params.items():
-                    if isinstance(raw, str):
-                        params[name] = parse_param(raw)
-                    elif isinstance(raw, bool):
-                        params[name] = raw
-                    elif isinstance(raw, (int, float)):
-                        from .values import Quantity
-
-                        params[name] = Quantity(float(raw))
-                    else:
-                        raise ValueError(f"unsupported parameter value for {name}")
-            except Exception as exc:  # noqa: BLE001 - user input
-                self._json(400, {"ok": False, "error": f"bad parameter: {exc}"})
-                return
-            seed = data.get("seed", 7)
-            if not isinstance(seed, int):
-                self._json(400, {"ok": False, "error": "`seed` must be an integer"})
-                return
-            trace = run_source(code, recipe=recipe, params=params, seed=seed)
-            self._json(
-                200,
-                {
-                    "ok": trace["status"] == "ok",
-                    "diagnostics": [d.to_dict() for d in result.diagnostics],
-                    "trace": trace,
-                },
-            )
-            return
-
-        self._json(404, {"ok": False, "error": "unknown endpoint"})
-
-    def _serve_static(self, url_path: str) -> None:
-        root = web_dir().resolve()
-        rel = "index.html" if url_path in ("/", "") else url_path.lstrip("/")
-        target = (root / rel).resolve()
-        try:
-            target.relative_to(root)
-        except ValueError:
-            self._json(403, {"ok": False, "error": "forbidden"})
-            return
-        if not target.is_file():
-            self._json(404, {"ok": False, "error": "not found"})
-            return
-        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
-            ctype += "; charset=utf-8"
-        try:
-            body = target.read_bytes()
-        except OSError:
-            self._json(500, {"ok": False, "error": "cannot read asset"})
-            return
-        self._send(200, body, ctype)
+    def do_POST(self) -> None:  # noqa: N802 - http.server API
+        self._dispatch()
 
 
 class CremaServer(ThreadingHTTPServer):
