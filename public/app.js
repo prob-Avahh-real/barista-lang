@@ -1,5 +1,8 @@
 import {
+  applyRecipeParameter,
   assertProgramSource,
+  formatParameter,
+  parseRecipeView,
   chartNote,
   errorLines,
   fmtClock,
@@ -24,6 +27,9 @@ const state = {
   backend: "server",
   token: 0,
   errorLines: [],
+  view: "visual",
+  lastDiagnostics: [],
+  lastTrace: null,
 };
 
 let enginePromise = null;
@@ -234,9 +240,12 @@ function selectRecipe(name) {
   setShowcasePressed(null);
   syncGutter();
   clearOutput();
+  state.lastDiagnostics = [];
+  state.lastTrace = null;
   previewMachine(recipe.code);
   renderRecipes();
   renderDiagnostics([]);
+  renderVisual();
   setStatus("idle", "Simulator · idle");
   $("duration-pill").textContent = "—";
   hideBanner();
@@ -273,7 +282,10 @@ async function activateShowcase(id) {
   syncGutter();
   previewMachine(spec.code);
   renderDiagnostics([]);
+  state.lastDiagnostics = [];
+  state.lastTrace = null;
   clearOutput();
+  renderVisual();
   await run();
 }
 
@@ -350,8 +362,11 @@ function present(payload) {
   const diagnostics = payload.diagnostics || [];
   renderDiagnostics(diagnostics);
   state.errorLines = errorLines(diagnostics, payload.trace);
+  state.lastDiagnostics = diagnostics;
+  state.lastTrace = payload.trace || null;
   $("editor-panel").classList.toggle("has-error", state.errorLines.length > 0);
   syncGutter();
+  renderVisual();
   if (!payload.trace) {
     clearOutput("Not run");
     $("duration-pill").textContent = "—";
@@ -362,7 +377,7 @@ function present(payload) {
   setChartNote(chartNote(state.intent, payload.trace));
   showBanner(copy.tone, copy.title, copy.detail);
   setStatus(copy.status, copy.statusText);
-  if (state.errorLines.length) jumpToLine(state.errorLines[0]);
+  if (state.view === "code" && state.errorLines.length) jumpToLine(state.errorLines[0]);
 }
 
 // ----------------------------------------------------------------- actions
@@ -378,8 +393,11 @@ async function check() {
     if (result.ok && intent !== "units") {
       renderDiagnostics(result.diagnostics || []);
       state.errorLines = [];
+      state.lastDiagnostics = result.diagnostics || [];
+      state.lastTrace = null;
       $("editor-panel").classList.remove("has-error");
       syncGutter();
+      renderVisual();
       const copy = outcomeCopy("check", result);
       showBanner(copy.tone, copy.title, copy.detail);
       setStatus(copy.status, copy.statusText);
@@ -659,6 +677,98 @@ function renderLog(trace) {
     .join("");
 }
 
+function setView(mode) {
+  state.view = mode === "code" ? "code" : "visual";
+  const panel = $("editor-panel");
+  panel.dataset.view = state.view;
+  const visual = state.view === "visual";
+  $("view-visual").classList.toggle("active", visual);
+  $("view-code").classList.toggle("active", !visual);
+  $("view-visual").setAttribute("aria-selected", visual ? "true" : "false");
+  $("view-code").setAttribute("aria-selected", visual ? "false" : "true");
+  if (visual) renderVisual();
+}
+
+function renderVisual() {
+  const box = $("visual");
+  if (!box) return;
+  const source = $("code").value;
+  const view = parseRecipeView(source);
+  if (!view.useful) {
+    box.innerHTML = `<div class="visual-empty">
+      <b>This recipe does not fit the visual panel</b>
+      <p>The source is still intact. Open Code to edit it directly.</p>
+      <button class="btn" type="button" id="show-code">Open code</button>
+    </div>`;
+    return;
+  }
+
+  const machine = view.machine
+    ? `<section class="visual-card">
+        <h3>${escapeHtml(view.machine.name)}</h3>
+        <dl class="visual-settings">${view.machine.settings.map((item) =>
+          `<div><dt>${escapeHtml(item.label)}</dt><dd>${escapeHtml(item.value)}</dd></div>`
+        ).join("")}</dl>
+      </section>`
+    : "";
+
+  const diagnostics = state.lastDiagnostics || [];
+  const errors = diagnostics.filter((item) => item.severity === "error");
+  const unitCards = view.unitMixes.map((mix) => {
+    const diag = errors.find((item) => item.line === mix.line) || errors[0];
+    const detail = diag ? `${diag.code} ${diag.message}` : "Grams and degrees are different types.";
+    return `<section class="callout bad">
+      <b>Units are types</b>
+      <p><code>${escapeHtml(mix.expression)}</code> cannot be added.</p>
+      <p>${escapeHtml(detail)}</p>
+      <button class="btn" type="button" data-jump="${mix.line}">Show line ${mix.line}</button>
+    </section>`;
+  }).join("");
+
+  const failure = state.lastTrace && state.lastTrace.failure;
+  const conflict = view.pressureConflict
+    ? `<section class="callout bad">
+        <b>Above the machine limit</b>
+        <p>Brew pressure is <strong>${fmtNum(view.pressureConflict.target)} bar</strong>. This machine stops at <strong>${fmtNum(view.pressureConflict.limit)} bar</strong>.</p>
+        ${failure && /overpressure/i.test(failure.message || "") ? `<p>${escapeHtml(failure.message)}</p>` : ""}
+        <button class="btn" type="button" data-jump="${view.pressureConflict.line}">Show the extract line</button>
+      </section>`
+    : "";
+
+  const otherErrors = errors
+    .filter((item) => !view.unitMixes.some((mix) => mix.line === item.line))
+    .map((item) => `<section class="callout bad">
+      <b>${escapeHtml(item.code || "Error")}</b>
+      <p>${escapeHtml(item.message)}</p>
+      ${item.line ? `<button class="btn" type="button" data-jump="${item.line}">Show line ${item.line}</button>` : ""}
+    </section>`).join("");
+
+  const controls = view.parameters.map((item) => {
+    const shown = formatParameter(item, item.value);
+    const display = item.suffix ? shown.replace(item.suffix, ` ${item.unit}`) : `${shown} ${item.unit}`;
+    return `<label class="param">
+      <span>${escapeHtml(item.label)} <b class="param-value">${escapeHtml(display)}</b></span>
+      <input type="range" data-param="${escapeHtml(item.id)}" min="${item.min}" max="${item.max}" step="${item.step}" value="${item.value}" />
+    </label>`;
+  }).join("");
+
+  const pipeline = view.steps.map((step, index) =>
+    `<li class="step op-${escapeHtml(step.op)}">
+      <span>${index + 1}</span>
+      <div><b>${escapeHtml(step.label)}</b><small>${escapeHtml(step.detail)}</small></div>
+    </li>`
+  ).join("");
+
+  box.innerHTML = `
+    ${unitCards}
+    ${conflict}
+    ${otherErrors}
+    ${machine}
+    ${controls ? `<section class="visual-card"><h3>Parameters</h3><div class="param-grid">${controls}</div><p class="visual-note">Sliders rewrite the .brew source. Run uses this recipe.</p></section>` : ""}
+    ${pipeline ? `<section class="visual-card"><h3>${escapeHtml(view.recipe || "Recipe")}</h3><ol class="pipeline">${pipeline}</ol></section>` : ""}
+  `;
+}
+
 // ------------------------------------------------------------------ wiring
 function insertTab(event) {
   event.preventDefault();
@@ -697,6 +807,35 @@ function wire() {
   for (const button of document.querySelectorAll("[data-showcase]")) {
     button.addEventListener("click", () => activateShowcase(button.dataset.showcase));
   }
+  $("view-visual").addEventListener("click", () => setView("visual"));
+  $("view-code").addEventListener("click", () => setView("code"));
+  $("visual").addEventListener("input", (event) => {
+    const id = event.target.dataset.param;
+    if (!id) return;
+    const next = applyRecipeParameter($("code").value, id, event.target.value);
+    $("code").value = next;
+    state.loadedCode = next;
+    syncGutter();
+    const view = parseRecipeView(next);
+    const parameter = view.parameters.find((item) => item.id === id);
+    const label = event.target.closest(".param")?.querySelector(".param-value");
+    if (parameter && label) {
+      const shown = formatParameter(parameter, parameter.value);
+      label.textContent = parameter.suffix ? shown.replace(parameter.suffix, ` ${parameter.unit}`) : `${shown} ${parameter.unit}`;
+    }
+  });
+  $("visual").addEventListener("change", (event) => {
+    if (event.target.dataset.param) renderVisual();
+  });
+  $("visual").addEventListener("click", (event) => {
+    const jump = event.target.closest("[data-jump]");
+    if (jump) {
+      setView("code");
+      jumpToLine(Number(jump.dataset.jump));
+      return;
+    }
+    if (event.target.id === "show-code") setView("code");
+  });
 }
 
 async function boot() {

@@ -161,6 +161,223 @@ export function assertProgramSource(text, contentType = "") {
   return text;
 }
 
+const STEP_LABELS = {
+  ready: "Preheat",
+  grind: "Grind",
+  tamp: "Tamp",
+  preinfuse: "Preinfuse",
+  extract: "Extract",
+  steam: "Steam",
+  pour: "Pour",
+  serve: "Serve",
+  purge: "Purge",
+  wait: "Wait",
+  parallel: "Parallel",
+};
+
+function codeOnly(line) {
+  let quoted = false;
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === '"') quoted = !quoted;
+    if (line[i] === "#" && !quoted) return line.slice(0, i);
+  }
+  return line;
+}
+
+function param(id, label, value, { line, token, numeric, suffix = "", min, max, step, unit }) {
+  return {
+    id,
+    label,
+    value: Number(value),
+    line,
+    token,
+    numeric: String(numeric),
+    suffix,
+    min,
+    max,
+    step,
+    unit,
+  };
+}
+
+export function formatParameter(parameter, nextValue) {
+  const snapped = parameter.step >= 1
+    ? Math.round(Number(nextValue))
+    : Math.round(Number(nextValue) * 10) / 10;
+  const text = parameter.unit === "×"
+    ? snapped.toFixed(1)
+    : (Number.isInteger(snapped) ? String(snapped) : String(snapped));
+  return `${text}${parameter.suffix || ""}`;
+}
+
+function rewriteToken(parameter, nextValue) {
+  const number = formatParameter({ ...parameter, suffix: "" }, nextValue);
+  if (parameter.suffix) return `${number}${parameter.suffix}`;
+  return parameter.token.replace(parameter.numeric, number);
+}
+
+export function parseRecipeView(source) {
+  const lines = String(source || "").split("\n");
+  const parameters = [];
+  const steps = [];
+  const unitMixes = [];
+  let machine = null;
+  let recipe = null;
+  const seen = new Set();
+
+  const add = (item) => {
+    if (seen.has(item.id)) item.id = `${item.id}-${item.line}`;
+    seen.add(item.id);
+    parameters.push(item);
+  };
+
+  lines.forEach((raw, index) => {
+    const lineNo = index + 1;
+    const text = codeOnly(raw).trim();
+    if (!text) return;
+
+    const mix = text.match(/(\d+(?:\.\d+)?)(g|ml|C|bar|s|N)\s*\+\s*(\d+(?:\.\d+)?)(g|ml|C|bar|s|N)/);
+    if (mix && mix[2] !== mix[4]) {
+      unitMixes.push({
+        line: lineNo,
+        expression: `${mix[1]}${mix[2]} + ${mix[3]}${mix[4]}`,
+        left: mix[2],
+        right: mix[4],
+      });
+    }
+
+    if (!machine) {
+      const named = text.match(/^machine\s+([A-Za-z_]\w*)/);
+      if (named) machine = { name: named[1], settings: [] };
+    }
+    const boiler = text.match(/boiler\s*:\s*(\d+(?:\.\d+)?)C\b/);
+    if (boiler) {
+      add(param("boiler", "Boiler target", boiler[1], {
+        line: lineNo, token: `${boiler[1]}C`, numeric: boiler[1], suffix: "C", min: 85, max: 96, step: 1, unit: "°C",
+      }));
+      if (machine) machine.settings.push({ label: "Boiler", value: `${boiler[1]} °C` });
+    }
+    const ambient = text.match(/ambient\s*:\s*(\d+(?:\.\d+)?)C\b/);
+    if (ambient && machine) machine.settings.push({ label: "Ambient", value: `${ambient[1]} °C` });
+    const limit = text.match(/max_pressure\s*:\s*(\d+(?:\.\d+)?)bar\b/);
+    if (limit) {
+      add(param("max-pressure", "Pressure limit", limit[1], {
+        line: lineNo, token: `${limit[1]}bar`, numeric: limit[1], suffix: "bar", min: 6, max: 13, step: 0.5, unit: "bar",
+      }));
+      if (machine) machine.settings.push({ label: "Limit", value: `${limit[1]} bar` });
+    }
+    const grinder = text.match(/grinder\s*:\s*"([^"]+)"/);
+    if (grinder && machine) machine.settings.push({ label: "Grinder", value: grinder[1] });
+
+    const dose = text.match(/^let\s+dose\s*=\s*(\d+(?:\.\d+)?)g\b/);
+    if (dose) {
+      add(param("dose", "Dose", dose[1], {
+        line: lineNo, token: `${dose[1]}g`, numeric: dose[1], suffix: "g", min: 12, max: 22, step: 0.5, unit: "g",
+      }));
+    }
+    const ratio = text.match(/^let\s+ratio\s*=\s*(\d+(?:\.\d+)?)\b/);
+    if (ratio) {
+      add(param("ratio", "Ratio", ratio[1], {
+        line: lineNo, token: ratio[1], numeric: ratio[1], suffix: "", min: 1.5, max: 3, step: 0.1, unit: "×",
+      }));
+    }
+    const recipeName = text.match(/^recipe\s+([A-Za-z_]\w*)/);
+    if (recipeName) recipe = recipeName[1];
+
+    const body = text.replace(/^let\s+[A-Za-z_]\w*\s*=\s*/, "");
+    if (body === "parallel" || body.startsWith("parallel ") || body === "parallel {") {
+      steps.push({ op: "parallel", label: "Parallel", detail: "Steps below run together", line: lineNo });
+    }
+    const op = Object.keys(STEP_LABELS).find((name) => body === name || body.startsWith(`${name} `) || body.startsWith(`${name}{`));
+    if (op && op !== "parallel") {
+      steps.push({ op, label: STEP_LABELS[op], detail: body, line: lineNo });
+    }
+    if (body.startsWith("grind ") || body === "grind") {
+      const step = body.match(/\bat\s+(\d+(?:\.\d+)?)\b/);
+      if (step) {
+        add(param("grind", "Grind setting", step[1], {
+          line: lineNo, token: `at ${step[1]}`, numeric: step[1], suffix: "", min: 1, max: 40, step: 1, unit: "step",
+        }));
+      }
+      const grams = body.match(/^grind\s+(\d+(?:\.\d+)?)g\b/);
+      if (grams) {
+        add(param("grind-dose", "Dose", grams[1], {
+          line: lineNo, token: `${grams[1]}g`, numeric: grams[1], suffix: "g", min: 12, max: 22, step: 0.5, unit: "g",
+        }));
+      }
+    }
+    if (body.startsWith("tamp ") || body === "tamp") {
+      const force = body.match(/(\d+(?:\.\d+)?)N\b/);
+      if (force) {
+        add(param("tamp", "Tamp", force[1], {
+          line: lineNo, token: `${force[1]}N`, numeric: force[1], suffix: "N", min: 5, max: 30, step: 1, unit: "N",
+        }));
+      }
+    }
+    if (body.startsWith("preinfuse")) {
+      const seconds = body.match(/(\d+(?:\.\d+)?)s\b/);
+      const bars = body.match(/(\d+(?:\.\d+)?)bar\b/);
+      if (seconds) {
+        add(param("preinfuse-time", "Preinfuse", seconds[1], {
+          line: lineNo, token: `${seconds[1]}s`, numeric: seconds[1], suffix: "s", min: 0, max: 12, step: 0.5, unit: "s",
+        }));
+      }
+      if (bars) {
+        add(param("preinfuse-pressure", "Preinfuse pressure", bars[1], {
+          line: lineNo, token: `${bars[1]}bar`, numeric: bars[1], suffix: "bar", min: 1, max: 6, step: 0.5, unit: "bar",
+        }));
+      }
+    }
+    if (body.startsWith("extract")) {
+      const bars = body.match(/at\s+(\d+(?:\.\d+)?)bar\b/);
+      if (bars && !seen.has("extract-pressure")) {
+        add(param("extract-pressure", "Brew pressure", bars[1], {
+          line: lineNo, token: `at ${bars[1]}bar`, numeric: bars[1], suffix: "", min: 1, max: 15, step: 0.5, unit: "bar",
+        }));
+      }
+    }
+    const timeout = text.match(/\btimeout\s+(\d+(?:\.\d+)?)s\b/);
+    if (timeout && !seen.has("timeout")) {
+      add(param("timeout", "Timeout", timeout[1], {
+        line: lineNo, token: `timeout ${timeout[1]}s`, numeric: timeout[1], suffix: "", min: 10, max: 60, step: 1, unit: "s",
+      }));
+    }
+    const target = text.match(/\bto\s+(\d+(?:\.\d+)?)g\b/);
+    if (target && !seen.has("yield") && (body.startsWith("to ") || body.startsWith("extract"))) {
+      add(param("yield", "Target yield", target[1], {
+        line: lineNo, token: `${target[1]}g`, numeric: target[1], suffix: "g", min: 15, max: 60, step: 0.5, unit: "g",
+      }));
+    }
+  });
+
+  const extract = parameters.find((item) => item.id === "extract-pressure" || item.id.startsWith("extract-pressure"));
+  const limitParam = parameters.find((item) => item.id === "max-pressure");
+  const pressureConflict = extract && limitParam && extract.value > limitParam.value
+    ? { target: extract.value, limit: limitParam.value, line: extract.line }
+    : null;
+  const useful = Boolean(machine || recipe || parameters.length || steps.length || unitMixes.length);
+  return {
+    useful,
+    recipe,
+    machine,
+    parameters,
+    steps,
+    unitMixes,
+    pressureConflict,
+  };
+}
+
+export function applyRecipeParameter(source, id, nextValue) {
+  const view = parseRecipeView(source);
+  const parameter = view.parameters.find((item) => item.id === id);
+  if (!parameter) return source;
+  const lines = String(source).split("\n");
+  const current = lines[parameter.line - 1];
+  if (!current || !current.includes(parameter.token)) return source;
+  lines[parameter.line - 1] = current.replace(parameter.token, rewriteToken(parameter, nextValue));
+  return lines.join("\n");
+}
+
 export function errorLines(diagnostics, trace) {
   const lines = [];
   const seen = new Set();

@@ -77,9 +77,15 @@
         </div>
       </aside>
 
-      <section class="panel editor-panel" id="editor-panel">
+      <section class="panel editor-panel" id="editor-panel" data-view="visual">
         <div class="panel-head">
-          <h2 id="file-name" class="file-name">espresso.brew</h2>
+          <div class="file-tools">
+            <h2 id="file-name" class="file-name">espresso.brew</h2>
+            <div class="view-toggle" role="tablist" aria-label="Recipe view">
+              <button id="view-visual" class="seg active" type="button" role="tab" aria-selected="true">Visual</button>
+              <button id="view-code" class="seg" type="button" role="tab" aria-selected="false">Code</button>
+            </div>
+          </div>
           <div class="toolbar">
             <label class="seed-field">seed
               <input id="seed" type="number" value="7" min="0" max="9999" inputmode="numeric" />
@@ -88,6 +94,7 @@
             <button id="run-btn" class="btn primary" type="button">Run <kbd>⌘↵</kbd></button>
           </div>
         </div>
+        <div id="visual" class="visual" role="tabpanel"></div>
         <div class="editor-wrap">
           <div id="gutter" class="gutter" aria-hidden="true"></div>
           <div class="code-stack">

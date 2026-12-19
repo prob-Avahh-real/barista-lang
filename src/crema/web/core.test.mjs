@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  applyRecipeParameter,
   assertProgramSource,
   axisTicks,
   chartNote,
@@ -11,6 +12,7 @@ import {
   linePath,
   niceMax,
   outcomeCopy,
+  parseRecipeView,
   pct,
   qualityBand,
   shotWindow,
@@ -197,6 +199,67 @@ test("assertProgramSource rejects an HTML fallback page", () => {
   );
   assert.throws(() => assertProgramSource("  <html><body>Crema</body></html>", "text/plain"), /web page/);
   assert.equal(assertProgramSource("# Units\nlet bad = 18g + 93C\n", "application/octet-stream").includes("18g"), true);
+});
+
+const ESPRESSO = `# Espresso
+machine LineaMini {
+  boiler: 93C
+  max_pressure: 12bar
+  grinder: "Niche Zero"
+}
+let dose = 18g
+let ratio = 2.0
+recipe espresso(dose_g = dose) {
+  ready within 1C
+  grind dose_g at 12
+  tamp 12N
+  preinfuse 3s at 3bar
+  let shot = extract at 9bar
+    to dose_g * ratio
+    timeout 40s
+  serve "espresso"
+}
+`;
+
+test("visual view reads espresso parameters and steps", () => {
+  const view = parseRecipeView(ESPRESSO);
+  assert.equal(view.useful, true);
+  assert.equal(view.recipe, "espresso");
+  assert.equal(view.machine.name, "LineaMini");
+  assert.equal(view.parameters.find((item) => item.id === "dose").value, 18);
+  assert.equal(view.parameters.find((item) => item.id === "ratio").value, 2);
+  assert.equal(view.parameters.find((item) => item.id === "grind").value, 12);
+  assert.equal(view.parameters.find((item) => item.id === "extract-pressure").value, 9);
+  assert.equal(view.parameters.find((item) => item.id === "timeout").value, 40);
+  assert.deepEqual(view.steps.map((step) => step.op), [
+    "ready", "grind", "tamp", "preinfuse", "extract", "serve",
+  ]);
+  assert.equal(view.pressureConflict, null);
+});
+
+test("parameter edits rewrite the brew source and stay readable", () => {
+  const next = applyRecipeParameter(ESPRESSO, "dose", 20);
+  assert.match(next, /let dose = 20g/);
+  assert.equal(parseRecipeView(next).parameters.find((item) => item.id === "dose").value, 20);
+  const ratio = applyRecipeParameter(ESPRESSO, "ratio", 2.5);
+  assert.match(ratio, /let ratio = 2\.5/);
+  const grind = applyRecipeParameter(next, "grind", 15);
+  assert.match(grind, /grind dose_g at 15/);
+  assert.match(grind, /let dose = 20g/);
+});
+
+test("units and safety presets are visible without opening the source", () => {
+  const units = parseRecipeView("let bad = 18g + 93C\nrecipe never() { serve \"x\" }\n");
+  assert.equal(units.unitMixes[0].expression, "18g + 93C");
+  assert.equal(units.unitMixes[0].line, 1);
+  const safety = parseRecipeView("machine M { max_pressure: 12bar }\nextract at 14bar\n");
+  assert.equal(safety.pressureConflict.target, 14);
+  assert.equal(safety.pressureConflict.limit, 12);
+});
+
+test("unstructured source leaves the visual panel", () => {
+  const view = parseRecipeView("hello there\nthis is not a recipe\n");
+  assert.equal(view.useful, false);
 });
 
 test("pct clamps", () => {
