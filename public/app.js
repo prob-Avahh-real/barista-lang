@@ -1,4 +1,5 @@
 import {
+  assertProgramSource,
   chartNote,
   errorLines,
   fmtClock,
@@ -142,8 +143,9 @@ async function api(path, body) {
   if (state.backend === "server") return serverApi(path, body);
   if (path === "/api/recipes") {
     const response = await fetch("/library.json");
+    const text = await response.text();
     if (!response.ok) throw new Error("recipe library missing");
-    return response.json();
+    return JSON.parse(assertProgramSource(text, response.headers.get("content-type") || ""));
   }
   const engine = await ensureEngine();
   const op = path === "/api/check" ? "check" : "run";
@@ -240,23 +242,18 @@ function selectRecipe(name) {
   hideBanner();
 }
 
-async function loadShowcases(recipes) {
-  const response = await fetch("/showcases/manifest.json");
+async function loadShowcases() {
+  const response = await fetch("/showcases.json");
+  const text = await response.text();
   if (!response.ok) throw new Error("showcase list missing");
-  const manifest = await response.json();
+  const manifest = JSON.parse(assertProgramSource(text, response.headers.get("content-type") || ""));
   const items = [];
-  for (const spec of manifest.showcases) {
-    let code = "";
-    if (spec.recipe) {
-      const recipe = recipes.find((item) => item.name === spec.recipe);
-      if (!recipe) throw new Error(`missing recipe ${spec.recipe}`);
-      code = recipe.code;
-    } else {
-      const file = await fetch(spec.href);
-      if (!file.ok) throw new Error(`missing ${spec.href}`);
-      code = await file.text();
+  for (const spec of manifest.showcases || []) {
+    if (typeof spec.code !== "string" || !spec.code.trim()) {
+      throw new Error(`missing source for ${spec.id || "showcase"}`);
     }
-    items.push({ ...spec, code });
+    assertProgramSource(spec.code, "");
+    items.push(spec);
   }
   return items;
 }
@@ -710,7 +707,7 @@ async function boot() {
     state.backend = await detectBackend();
     const catalog = await api("/api/recipes");
     state.recipes = catalog.recipes || [];
-    state.showcases = await loadShowcases(state.recipes);
+    state.showcases = await loadShowcases();
     renderRecipes();
     if (!state.showcases.length) throw new Error("no demos are available");
     await activateShowcase("espresso");

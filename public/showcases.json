@@ -1,0 +1,28 @@
+{
+  "showcases": [
+    {
+      "id": "espresso",
+      "title": "Espresso extraction",
+      "file": "espresso.brew",
+      "recipe": "espresso.brew",
+      "intent": "espresso",
+      "code": "# Espresso — 18 g in, 36 g out, ~27 s.\n# Preheat, dose, tamp, preinfuse, extract, serve.\n\nmachine LineaMini {\n  boiler: 93C\n  ambient: 21C\n  max_pressure: 12bar\n  grinder: \"Niche Zero\"\n}\n\nlet dose = 18g\nlet ratio = 2.0\n\nrecipe espresso(dose_g = dose) {\n  ready within 1C\n  grind dose_g at 12\n  tamp 12N\n  preinfuse 3s at 3bar\n  let shot = extract at 9bar\n    to dose_g * ratio\n    timeout 40s\n  assert shot.ok, \"shot timed out — grind coarser\"\n  log shot.quality\n  serve \"espresso\"\n}\n"
+    },
+    {
+      "id": "units",
+      "title": "Units as types",
+      "file": "units.brew",
+      "href": "/showcases/units.brew",
+      "intent": "units",
+      "code": "# Units are types.\n# 18g + 93C mixes mass with temperature. The compiler rejects it\n# before the machine starts.\n\nmachine LineaMini {\n  boiler: 93C\n  max_pressure: 12bar\n  grinder: \"Niche Zero\"\n}\n\nlet bad = 18g + 93C\n\nrecipe never() {\n  serve \"unreachable\"\n}\n"
+    },
+    {
+      "id": "safety",
+      "title": "Safety cutoff",
+      "file": "safety.brew",
+      "href": "/showcases/safety.brew",
+      "intent": "safety",
+      "code": "# Safety cutoff. This program compiles.\n# The pump is then commanded to 14 bar on a machine whose limit is 12 bar.\n# The simulator has to trip and halt before the cup is served.\n\nmachine LineaMini {\n  boiler: 93C\n  ambient: 21C\n  max_pressure: 12bar\n  grinder: \"Niche Zero\"\n}\n\nrecipe overpressure() {\n  ready within 1C\n  grind 18g at 12\n  tamp 15N\n  preinfuse 2s at 3bar\n  extract at 14bar\n    to 36g\n    timeout 20s\n  serve \"should not be reached\"\n}\n"
+    }
+  ]
+}

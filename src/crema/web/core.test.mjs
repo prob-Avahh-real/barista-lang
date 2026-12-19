@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  assertProgramSource,
   axisTicks,
   chartNote,
   errorLines,
@@ -187,6 +188,15 @@ test("errorLines keeps compile and fault lines distinct", () => {
     [11, 17]
   );
   assert.deepEqual(errorLines([{ severity: "error", line: 4 }], { failure: { line: 4 } }), [4]);
+});
+
+test("assertProgramSource rejects an HTML fallback page", () => {
+  assert.throws(
+    () => assertProgramSource("<!doctype html>\n<html lang=\"en\">", "text/html; charset=utf-8"),
+    /web page/
+  );
+  assert.throws(() => assertProgramSource("  <html><body>Crema</body></html>", "text/plain"), /web page/);
+  assert.equal(assertProgramSource("# Units\nlet bad = 18g + 93C\n", "application/octet-stream").includes("18g"), true);
 });
 
 test("pct clamps", () => {

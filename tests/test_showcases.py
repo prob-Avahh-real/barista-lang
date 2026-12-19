@@ -13,6 +13,17 @@ def _stable(trace: dict) -> dict:
     return {key: trace[key] for key in ("status", "failure", "duration_s", "steps", "log", "samples", "metrics")}
 
 
+def test_showcase_bundle_contains_recipe_source_not_html():
+    payload = json.loads((WEB / "showcases.json").read_text(encoding="utf-8"))
+    by_id = {item["id"]: item["code"] for item in payload["showcases"]}
+    assert by_id["units"] == (WEB / "showcases" / "units.brew").read_text(encoding="utf-8")
+    assert by_id["safety"] == (WEB / "showcases" / "safety.brew").read_text(encoding="utf-8")
+    assert by_id["espresso"] == (recipes_dir() / "espresso.brew").read_text(encoding="utf-8")
+    for code in by_id.values():
+        assert "<!doctype html>" not in code.lower()
+        assert "<html" not in code.lower()
+
+
 def test_manifest_names_the_three_demos():
     manifest = json.loads((WEB / "showcases" / "manifest.json").read_text(encoding="utf-8"))
     specs = manifest["showcases"]

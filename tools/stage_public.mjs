@@ -15,7 +15,21 @@ const recipeDir = path.join(root, "src", "crema", "recipes");
 const packageDir = path.join(root, "src", "crema");
 const publicDir = path.join(root, "public");
 
+async function writeShowcases() {
+  const manifest = JSON.parse(await readFile(path.join(webDir, "showcases", "manifest.json"), "utf8"));
+  const showcases = [];
+  for (const spec of manifest.showcases) {
+    const source = spec.recipe
+      ? path.join(recipeDir, spec.recipe)
+      : path.join(webDir, "showcases", spec.file);
+    showcases.push({ ...spec, code: await readFile(source, "utf8") });
+  }
+  const text = `${JSON.stringify({ showcases }, null, 2)}\n`;
+  await writeFile(path.join(webDir, "showcases.json"), text);
+}
+
 async function stage(dest) {
+  await writeShowcases();
   await rm(dest, { recursive: true, force: true });
   await cp(webDir, dest, {
     recursive: true,

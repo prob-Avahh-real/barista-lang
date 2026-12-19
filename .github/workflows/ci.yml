@@ -27,7 +27,7 @@ jobs:
           node-version: "22"
 
       - name: Frontend view-model tests
-        run: node --test src/crema/web/core.test.mjs
+        run: npm test
 
       - name: Syntax checks
         run: |

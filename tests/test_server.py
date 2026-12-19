@@ -71,6 +71,12 @@ def test_showcase_sources_are_served(server):
     status, body = get(port, "/showcases/units.brew")
     assert status == 200
     assert b"18g + 93C" in body
+    status, body = get(port, "/showcases.json")
+    assert status == 200
+    bundled = json.loads(body)
+    units = next(item for item in bundled["showcases"] if item["id"] == "units")
+    assert "18g + 93C" in units["code"]
+    assert "<!doctype html>" not in units["code"].lower()
     status, body = get(port, "/showcases/safety.brew")
     assert status == 200
     assert b"14bar" in body

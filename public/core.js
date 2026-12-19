@@ -150,6 +150,17 @@ export function pct(value, total) {
   return Math.max(0, Math.min(100, (value / total) * 100));
 }
 
+// Static hosts often answer a missing or unknown path with index.html and 200.
+// Recipe text must never be that page.
+export function assertProgramSource(text, contentType = "") {
+  const type = String(contentType || "").toLowerCase();
+  const head = String(text || "").trimStart().slice(0, 32).toLowerCase();
+  if (type.includes("text/html") || head.startsWith("<!doctype") || head.startsWith("<html")) {
+    throw new Error("recipe source was replaced by a web page");
+  }
+  return text;
+}
+
 export function errorLines(diagnostics, trace) {
   const lines = [];
   const seen = new Set();
